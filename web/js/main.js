@@ -46,6 +46,7 @@ const selectMainTab = setupTabs($('#main-tabs'), (tab) => {
   }
   if (tab.id === 'tab-draw') showDraw();
   else leaveDraw();
+  updateOffline();
 });
 // A menu instead of the tabs when they do not fit side by side. The tabs keep their
 // place in the layout, hidden, so their width still tells when they fit again.
@@ -174,6 +175,34 @@ app.addEventListener('change', () => {
     button.textContent = reconnecting ? 'Stop waiting' : app.ready ? 'Disconnect' : 'Connect';
     button.disabled = !navigator.bluetooth || (app.busy && !reconnecting);
   }
+  updateOffline();
+});
+
+// The banner over the tabs while no badge is connected. Not during a firmware update, which
+// shows its own progress while the badge restarts. The Draw and Code tabs also work without
+// a badge, drawing and writing to download, so there it can be put aside until the next reload.
+const OFFLINE_OPTIONAL = new Set(['tab-draw', 'tab-code']);
+const putAside = new Set();
+const currentTab = () => $('#main-tabs [aria-selected="true"]')?.id;
+
+function updateOffline() {
+  const tab = currentTab();
+  const shown = !app.ready && !isUpdating() && !putAside.has(tab);
+  $('#offline').hidden = !shown;
+  for (const panel of document.querySelectorAll('#panels > section')) panel.inert = shown;
+  $('#offline-dismiss').hidden = !OFFLINE_OPTIONAL.has(tab);
+  $('#offline-text').textContent = !navigator.bluetooth
+    ? 'This browser cannot connect to the badge, see above.'
+    : tab === 'tab-draw'
+      ? 'Connect your badge to see the drawing on it and upload it. You can also draw without one and download it.'
+      : tab === 'tab-code'
+        ? 'Connect your badge to run scripts on it. You can also write one without it and download it.'
+        : 'Connect your badge to use this. Until then nothing here reaches it.';
+}
+
+$('#offline-dismiss').addEventListener('click', () => {
+  putAside.add(currentTab());
+  updateOffline();
 });
 
 window.addEventListener('beforeunload', (event) => {

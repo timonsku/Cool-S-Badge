@@ -54,6 +54,17 @@
       <button id="tab-firmware" type="button" role="tab" aria-selected="false" aria-controls="panel-firmware" tabindex="-1">Firmware<span class="tab-long"> Update</span></button>
     </div>
 
+    <div id="panels" class="panels">
+    <!-- over the tabs while no badge is connected, see main.js -->
+    <div id="offline" class="offline" hidden>
+      <div class="offline-card" role="region" aria-labelledby="offline-status">
+        <strong id="offline-status" class="connection-label">Not connected</strong>
+        <p id="offline-text">Connect your badge to use this. Until then nothing here reaches it.</p>
+        <button type="button" class="primary connect-button" disabled>Connect</button>
+        <button id="offline-dismiss" type="button" class="link" hidden>Continue without a badge</button>
+      </div>
+    </div>
+
     <section id="panel-media" class="board" role="tabpanel" aria-labelledby="tab-media">
       <div id="media-unsupported" class="banner" hidden>
         The firmware on this badge cannot manage media yet.
@@ -376,6 +387,8 @@
         <button id="fw-dev-install" type="button">Flash latest commit</button>
       </div>
     </section>
+
+    </div>
 
     <p class="footnote">
       The badge accepts one connection at a time, so close the iPixel and Device Manager apps before connecting.

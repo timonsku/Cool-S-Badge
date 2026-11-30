@@ -107,6 +107,33 @@ html { scroll-padding-top: 72px; }
 .subtabs [aria-selected="true"] { background: var(--ink); color: var(--mask); }
 
 /* chamfered board with a thick silkscreen edge */
+/* while no badge is connected: the tabs show through, greyed out and out of reach */
+.panels { position: relative; }
+.offline {
+  position: absolute;
+  inset: -6px;
+  z-index: 5;
+  border-radius: 8px;
+  background: rgb(110 116 128 / 50%);
+  -webkit-backdrop-filter: grayscale(1);
+  backdrop-filter: grayscale(1);
+}
+.offline-card {
+  position: sticky;
+  top: 72px;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  max-width: 360px;
+  margin: 56px auto;
+  padding: 20px 24px;
+  border: 6px solid var(--ink);
+  background: var(--mask);
+  text-align: center;
+}
+.offline-card p { margin: 0; }
+.offline-card .connect-button { min-width: 140px; }
+
 .board {
   position: relative;
   isolation: isolate;
