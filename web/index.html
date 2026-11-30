@@ -42,6 +42,14 @@
   <main>
     <p id="browser-warning" class="banner" hidden></p>
     <noscript><p class="banner">This page needs JavaScript.</p></noscript>
+    <!-- while the connected badge runs older firmware than the latest release, see update.js -->
+    <div id="fw-available" class="banner info fw-available" role="status" hidden>
+      <p id="fw-available-text"></p>
+      <div class="row">
+        <button id="fw-available-show" type="button" class="primary">Update</button>
+        <button id="fw-available-dismiss" type="button" class="link">Not now</button>
+      </div>
+    </div>
 
     <!-- in place of the tabs when they do not fit, see main.js -->
     <select id="main-tabs-menu" class="tabs-menu" aria-label="Section" hidden></select>

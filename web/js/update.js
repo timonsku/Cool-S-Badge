@@ -25,7 +25,8 @@ let afterReconnect;
 // firmware/manifest.json, published with the site: the newest build of main and the latest release
 let manifest = null;
 let downloading = false;
-let announced = '';
+// the update banner put aside, for this badge and version
+let dismissed = '';
 let pressTimer = null;
 
 const hexHash = (image) => (image?.hash ? toHex(image.hash) : '');
@@ -77,7 +78,7 @@ function compareVersions(a, b) {
 
 const formatDate = (iso) => new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' });
 
-function updateRemote() {
+export function updateRemote() {
   const release = manifest?.release;
   // the button stays, also to reinstall the release over a development build of the same version
   const current = Boolean(app.ready && release && app.version === release.version);
@@ -97,10 +98,17 @@ function updateRemote() {
   }
   $('#fw-upgrade-install').disabled = !app.ready || app.busy || downloading;
 
-  // once per badge and version, as an update reconnects several times
-  const key = newer ? `${app.smp.device?.id}:${app.version}` : '';
-  if (key && key !== announced) notify(`Firmware v${release.version} is available in the Firmware Update tab.`);
-  if (app.ready) announced = key;
+  // The banner above the tabs, until put aside for this badge and version. Not on the
+  // Firmware Update tab, which says the same, nor while an update is running.
+  const key = newer ? `${app.smp.device?.id}:${app.version}:${release.version}` : '';
+  const onFirmwareTab = $('#tab-firmware').getAttribute('aria-selected') === 'true';
+  $('#fw-available').hidden = !key || key === dismissed || onFirmwareTab || isUpdating();
+  if (key) {
+    $('#fw-available-text').textContent = app.version
+      ? `Firmware v${release.version} is available. This badge runs v${app.version}.`
+      : `Firmware v${release.version} is available. This badge runs older firmware.`;
+    $('#fw-available').dataset.key = key;
+  }
 
   const latest = manifest?.latest;
   $('#fw-dev').hidden = !latest;
@@ -422,6 +430,11 @@ export function setupUpdate(onReconnect) {
     );
   });
   app.addEventListener('change', update);
+  $('#fw-available-show').addEventListener('click', () => $('#tab-firmware').click());
+  $('#fw-available-dismiss').addEventListener('click', () => {
+    dismissed = $('#fw-available').dataset.key;
+    updateRemote();
+  });
   update();
   loadManifest();
 }

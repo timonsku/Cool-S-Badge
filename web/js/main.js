@@ -6,7 +6,7 @@ import { setupCode } from './code.js';
 import { setupSettings, loadSettings, resetSettings } from './settings.js';
 import { setupBattery } from './battery.js';
 import { setupConsole, connectConsole } from './console.js';
-import { setupUpdate, isUpdating, stopWaiting, loadFirmwareState, checkUpdateResult } from './update.js';
+import { setupUpdate, isUpdating, stopWaiting, loadFirmwareState, checkUpdateResult, updateRemote } from './update.js';
 
 let connecting = false;
 let disconnecting = false;
@@ -47,6 +47,7 @@ const selectMainTab = setupTabs($('#main-tabs'), (tab) => {
   if (tab.id === 'tab-draw') showDraw();
   else leaveDraw();
   updateOffline();
+  updateRemote();
 });
 // A menu instead of the tabs when they do not fit side by side. The tabs keep their
 // place in the layout, hidden, so their width still tells when they fit again.
