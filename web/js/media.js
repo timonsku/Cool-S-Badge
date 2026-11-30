@@ -3,9 +3,11 @@ import { $, el, notify, confirmDialog, setupTabs, touchScreen } from './dom.js';
 import { FORMATS, blocksFor, deviceName, uniqueName, formatBytes } from './formats.js';
 import { createZip, readZip } from './zip.js';
 import { editScript } from './code.js';
+import { editImage } from './draw.js';
 import { setupBrowser, refreshBrowser, resetBrowser, updateBrowser } from './files.js';
 import { LED_COUNT } from './badge-layout.js';
-import { tooLarge, fitImage } from './image-resize.js';
+import { tooLarge, fitImage, badgeFrames } from './image-resize.js';
+import { PREVIEW_MAX } from './badge.js';
 import { encodePng, encodeGif } from './image-encode.js';
 
 // Left free for littlefs copy-on-write and the settings the badge saves itself.
@@ -173,11 +175,11 @@ function renderFiles() {
       type: 'button', className: 'delete', 'aria-label': `Delete ${file.name}`, textContent: 'Delete',
     });
     remove.addEventListener('click', () => deleteFile(folder, file.name));
-    // scripts open in the Code tab
-    const open = FORMATS[folder].script
-      ? el('button', { type: 'button', 'aria-label': `Edit ${file.name}`, textContent: 'Edit' })
-      : null;
-    open?.addEventListener('click', () => editScript(file.name));
+    // scripts open in the Code tab, pictures in the Draw tab
+    const open = el('button', { type: 'button', 'aria-label': `Edit ${file.name}`, textContent: 'Edit' });
+    open.addEventListener('click', () => (FORMATS[folder].script ? editScript(file.name) : editImage(folder, file.name)));
+    const show = el('button', { type: 'button', 'aria-label': `Show ${file.name} on the badge`, textContent: 'Show' });
+    show.addEventListener('click', () => showFile(folder, file.name));
 
     const path = `${folder}/${file.name}`;
     const isDefault = defaultFor(folder) === path;
@@ -189,11 +191,11 @@ function renderFiles() {
     const thumb = el('div', { className: 'thumb', hidden: !previewsOn });
     const dimensions = el('span', { className: 'dimensions' });
     const key = keyOf(folder, file.name);
-    cards.set(key, { thumb, dimensions, buttons: [remove, open, choose].filter(Boolean) });
+    cards.set(key, { thumb, dimensions, buttons: [remove, open, show, choose].filter(Boolean) });
     if (previewsOn) updatePreview(key);
 
     const onFlash = blocksFor(file.size, storage.block) * storage.block;
-    const actions = [choose, open, remove].filter(Boolean);
+    const actions = [choose, show, open, remove].filter(Boolean);
     return el('li', { className: 'file' },
       thumb,
       el('div', { className: 'file-info' },
@@ -329,10 +331,12 @@ export function filesOn(folder) {
 }
 
 // replace: overwrite files of the same name without asking, for the code editor
-export function uploadFiles(selected, { folder = dir, progress = showProgress, replace = false } = {}) {
+// show: put the last uploaded file on the LEDs right away, see showOnBadge
+export function uploadFiles(selected, { folder = dir, progress = showProgress, replace = false, show = true } = {}) {
   if (!selected.length) return Promise.resolve(0);
   const { label, noun, extension, inspect } = FORMATS[folder];
   let uploaded = 0;
+  let last = null;
 
   return app.run(async () => {
     const queue = [];
@@ -418,7 +422,9 @@ export function uploadFiles(selected, { folder = dir, progress = showProgress, r
         await app.badge.upload(folder, name, data, (value) => progress(title, value));
         forgetPreview(keyOf(folder, name));
         uploaded++;
+        last = { name, data };
       }
+      if (show && last) await showOnBadge(folder, last.name, last.data, { afterUpload: true });
     } finally {
       progress(null);
       if (app.smp.connected) await refreshMedia();
@@ -427,9 +433,59 @@ export function uploadFiles(selected, { folder = dir, progress = showProgress, r
   }).then(() => uploaded);
 }
 
+// Scripts start as if picked with the buttons. The firmware cannot open a picture on request, so it gets
+// the picture as a preview from RAM, like a drawing played from the Draw tab: it stays up until a button
+// press, and the buttons go on from the file shown before.
+// afterUpload: quiet when the firmware cannot do it, the upload itself worked. Returns whether it showed.
+async function showOnBadge(folder, name, data, { afterUpload = false } = {}) {
+  const fail = (message) => {
+    if (afterUpload) notify(`${name} was uploaded, but the badge could not show it: ${message}`, 'error');
+    else notify(`${name} could not be shown: ${message}`, 'error');
+    return false;
+  };
+  try {
+    if (folder === 'lua') {
+      if (await app.badge.runScript(name)) return true;
+      if (!afterUpload) notify('The firmware on this badge cannot start scripts from here. Update it to show them.');
+      return false;
+    }
+    let preview = data;
+    // only what the badge shows of it: a PNG becomes a one-frame GIF, a long GIF loses its unseen pixels
+    if (folder === 'png' || data.length > PREVIEW_MAX) {
+      const size = FORMATS[folder].inspect(data);
+      if (!size) return fail(`it is not a valid ${FORMATS[folder].label} image.`);
+      const { frames, delays } = await badgeFrames(data, folder, size);
+      preview = encodeGif(frames, folder === 'png' ? STILL_DELAY : delays);
+    }
+    if (preview.length > PREVIEW_MAX) {
+      return fail(`it has too many frames for the badge's ${formatBytes(PREVIEW_MAX)} preview. ` +
+        'Pick it with the buttons on the badge.');
+    }
+    await app.badge.previewGif(preview);
+    return true;
+  } catch (error) {
+    if (!app.smp.connected) return false;
+    if (/cannot play animation previews/.test(error.message)) {
+      if (!afterUpload) notify(error.message);
+      return false;
+    }
+    return fail(error.message);
+  }
+}
+
+// The Show buttons: puts a file from one of the media folders on the LEDs.
+export function showFile(folder, name) {
+  return app.run(async () => {
+    const data = await app.badge.download(folder, name);
+    if (await showOnBadge(folder, name, data)) notify(`Showing ${name} until the next button press.`, 'success');
+  });
+}
+
 // Asks whether to crop or scale down the pictures in items ({ file, size, fit }, see fitImage),
 // showing both on a row of LEDs. Resolves to 'crop', 'scale' or null.
 const FIT_SHOWN = 4;
+// centiseconds: a picture is one frame, which the badge need not redraw often
+const STILL_DELAY = 100;
 
 function fitDialog(items, folder) {
   const dialog = $('#fit');

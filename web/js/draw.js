@@ -6,12 +6,14 @@ import { LEDS, LED_COUNT, OUTER, INNER, BUTTONS, VIEW } from './badge-layout.js'
 import { encodeGif, encodePng } from './image-encode.js';
 import { canUpload, uploadFiles } from './media.js';
 import { PREVIEW_MAX } from './badge.js';
-import { formatBytes } from './formats.js';
+import { FORMATS, formatBytes } from './formats.js';
+import { badgeFrames } from './image-resize.js';
 import { pickColor as openPicker } from './color-picker.js';
 import { randomPalette } from './palette-gen.js';
 
 const STORAGE_KEY = 'cool-s-drawing';
 const PALETTES_KEY = 'cool-s-palettes';
+const LIVE_KEY = 'cool-s-live';
 const OLD_CUSTOM_KEY = 'cool-s-colors'; // one palette, before there were several
 const MAX_CUSTOM = 10;
 const MAX_PALETTES = 50;
@@ -52,7 +54,8 @@ let shown = null; // the frame on the badge model, differs from `current` while 
 let painting = false;
 let strokeChanged = false;
 let uploading = false;
-let live = false;
+// On unless turned off, which is remembered. Only sends while the Draw tab is open.
+let live = true;
 let liveSent = []; // what the badge shows; unknown (undefined) until sent
 let liveSending = false;
 let liveDone = Promise.resolve();
@@ -95,6 +98,45 @@ function save() {
   } catch {
     // private browsing or full storage: the drawing just won't survive a reload
   }
+}
+
+// Opens a PNG or GIF from the badge for drawing, as the badge shows it. Undo brings the previous drawing back.
+export async function editImage(folder, file) {
+  $('#tab-draw').click();
+  let data = null;
+  await app.run(async () => {
+    data = await app.badge.download(folder, file);
+  });
+  if (!data) return;
+  let picture;
+  try {
+    const size = FORMATS[folder].inspect(data);
+    if (!size) throw new Error(`It is not a valid ${FORMATS[folder].label} image.`);
+    picture = await badgeFrames(data, folder, size);
+  } catch (error) {
+    notify(`${file} could not be opened: ${error.message}`, 'error');
+    return;
+  }
+
+  stop();
+  remember();
+  frames = picture.frames.slice(0, MAX_FRAMES);
+  current = 0;
+  name = file.replace(/\.(png|gif)$/i, '');
+  $('#draw-name').value = name;
+  // one speed for the whole animation: the one most frames have
+  if (folder === 'gif') {
+    const counts = new Map();
+    for (const value of picture.delays) counts.set(value, (counts.get(value) ?? 0) + 1);
+    const [common] = [...counts].sort((a, b) => b[1] - a[1])[0];
+    delay = clampDelay(common * 10);
+    $('#draw-delay').value = delay;
+    if (counts.size > 1) notify(`${file} had frames of different lengths, they now all last ${delay} ms.`);
+  }
+  if (picture.frames.length > MAX_FRAMES) {
+    notify(`${file} has ${picture.frames.length} frames, the first ${MAX_FRAMES} were opened.`);
+  }
+  changed(true);
 }
 
 function clampDelay(value) {
@@ -176,7 +218,7 @@ function buildStage() {
     const index = cellAt(event.clientX, event.clientY);
     event.preventDefault();
     if (index !== null) focusCell(index);
-    if (event.altKey) {
+    if (event.altKey || picking) {
       if (index !== null) pickColor(index);
       return;
     }
@@ -214,7 +256,8 @@ function buildStage() {
       focusCell((index + step + LED_COUNT) % LED_COUNT, true);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      edit(() => { frames[current][index] = color; });
+      if (picking) pickColor(index);
+      else edit(() => { frames[current][index] = color; });
     }
   });
 
@@ -241,9 +284,20 @@ function paint(index) {
   queueRender();
 }
 
+// from the frame on the model, which is the one playing while Play runs
 function pickColor(index) {
+  setPicking(false);
   selectedSlot = null;
   setColor(frames[shown ?? current][index]);
+}
+
+// The pipette picks up the next LED touched instead of painting it.
+let picking = false;
+
+function setPicking(on) {
+  picking = on;
+  $('#draw-pipette').setAttribute('aria-pressed', String(on));
+  $('#draw-stage').classList.toggle('picking', on);
 }
 
 function queueRender() {
@@ -331,8 +385,9 @@ function renderStage() {
 
 // live preview
 
+// not from other tabs: connecting or uploading there must not put the drawing on the badge
 function liveAvailable() {
-  return app.ready && !app.busy;
+  return app.ready && !app.busy && !$('#panel-draw').hidden;
 }
 
 // Sends the pixels that differ from what the badge shows, one at a time, and
@@ -717,6 +772,9 @@ async function upload() {
   stop();
   const { folder, filename, data } = await encode();
   uploading = true;
+  // the upload shows the drawing as a preview, which the end of a playing one must not stop
+  await badgeEnded;
+  await liveDone;
   update();
   try {
     await uploadFiles([new File([data], filename)], { folder, progress: showProgress });
@@ -794,6 +852,10 @@ export function setupDraw() {
     selectedSlot = null;
     paletteChanged();
   });
+  $('#draw-pipette').addEventListener('click', () => setPicking(!picking));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && picking) setPicking(false);
+  });
   $('#draw-fill').addEventListener('click', () => edit(() => frames[current].fill(color)));
   $('#draw-clear').addEventListener('click', () => edit(() => frames[current].fill(0)));
   $('#draw-undo').addEventListener('click', () => restore(undoStack, redoStack));
@@ -856,7 +918,20 @@ export function setupDraw() {
     }
   });
 
-  $('#draw-live').addEventListener('change', ({ target }) => setLive(target.checked));
+  try {
+    live = localStorage.getItem(LIVE_KEY) !== 'off';
+  } catch {
+    // storage blocked: on
+  }
+  $('#draw-live').checked = live;
+  $('#draw-live').addEventListener('change', ({ target }) => {
+    setLive(target.checked);
+    try {
+      localStorage.setItem(LIVE_KEY, target.checked ? 'on' : 'off');
+    } catch {
+      // not remembered
+    }
+  });
   // after a reconnect the badge shows its own files again
   app.smp.addEventListener('disconnect', () => { liveSent = []; });
 
@@ -866,6 +941,9 @@ export function setupDraw() {
   return () => {
     // the tab was hidden, so the canvas had no size
     queueRender();
+    // the badge has shown other things meanwhile: send the whole frame again
+    liveSent = [];
+    syncLive();
   };
 }
 

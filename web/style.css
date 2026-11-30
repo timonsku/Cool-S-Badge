@@ -364,6 +364,15 @@ dialog p { overflow-wrap: anywhere; }
   background: var(--mask);
   cursor: pointer;
 }
+.well-tools { display: flex; flex: none; flex-direction: column; gap: 6px; }
+.pipette { display: grid; place-items: center; width: 64px; min-height: 0; height: 32px; padding: 0; }
+.pipette svg { width: 18px; height: 18px; fill: currentColor; }
+.pipette[aria-pressed="true"] { background: var(--ink); color: var(--mask); }
+/* the pipette is waiting for an LED: show which one would be picked, not the paint */
+.stage.picking .led-cell, .stage.picking .badge-area { cursor: copy; }
+@media (hover: hover) {
+  .stage.picking .led-cell:hover { fill-opacity: 0; stroke: var(--ink); stroke-width: .8; }
+}
 .color-well::after { content: ""; display: block; height: 100%; border-radius: 3px; background: var(--well, red); }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
 .swatch {

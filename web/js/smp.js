@@ -25,6 +25,10 @@ const RETRY_DELAY = 1000;
 const REQUEST_TIMEOUT = 10000;
 // with header and CBOR framing, the echo response of this text is 494 bytes
 const PROBE_LENGTH = 480;
+// the id of the badge to connect to again after a reload, see remembered()
+const REMEMBER_KEY = 'cool-s-badge';
+// how long remembered() looks for the badge before giving up quietly
+const ADVERTISEMENT_WAIT = 8000;
 const NO_RESPONSE = 'The badge stopped responding. Connect again to retry.';
 
 export const RC = { NO_MEMORY: 2, INVALID: 3, NOT_FOUND: 5, BAD_STATE: 6, NOT_SUPPORTED: 8, BUSY: 10, ACCESS_DENIED: 11 };
@@ -54,6 +58,24 @@ const GROUP_TEXT = {
     15: 'The storage is read-only',
   },
 };
+
+// Whether a known device is in range. Connecting to one that is not can hang until a timeout,
+// so wait for an advertisement where the browser can watch for them, and just try where it cannot.
+async function advertising(device) {
+  if (!device.watchAdvertisements) return true;
+  const controller = new AbortController();
+  try {
+    const seen = new Promise((resolve) => {
+      device.addEventListener('advertisementreceived', () => resolve(true), { once: true });
+    });
+    await device.watchAdvertisements({ signal: controller.signal });
+    return await Promise.race([seen, new Promise((resolve) => setTimeout(resolve, ADVERTISEMENT_WAIT, false))]);
+  } catch {
+    return true;
+  } finally {
+    controller.abort();
+  }
+}
 
 export class SmpError extends Error {
   // group is null for the generic MCUmgr result codes
@@ -99,11 +121,45 @@ export class SmpClient extends EventTarget {
   #chunks = [];
 
   async choose() {
-    const device = await navigator.bluetooth.requestDevice({
+    this.use(await navigator.bluetooth.requestDevice({
       filters: [{ namePrefix: NAME_PREFIX }],
       optionalServices: [SERVICE, IPIXEL_SERVICE, NUS_SERVICE],
-    });
+    }));
+  }
 
+  /*
+   * After a reload: the badge connected before, if the browser still lets the page use it
+   * (getDevices(), which Chrome only has with its new Bluetooth permissions) and it is advertising.
+   * null if not, then Connect asks as usual. use() it to connect to it.
+   */
+  async remembered() {
+    let id;
+    try {
+      id = localStorage.getItem(REMEMBER_KEY);
+    } catch {
+      return null;
+    }
+    if (!id || !navigator.bluetooth?.getDevices) return null;
+    let device;
+    try {
+      device = (await navigator.bluetooth.getDevices()).find((known) => known.id === id);
+    } catch {
+      return null;
+    }
+    return device && (await advertising(device)) ? device : null;
+  }
+
+  // Connect to this badge by itself after the next reload, or not.
+  remember(on) {
+    try {
+      if (on && this.device) localStorage.setItem(REMEMBER_KEY, this.device.id);
+      else localStorage.removeItem(REMEMBER_KEY);
+    } catch {
+      // storage blocked: Connect asks after a reload
+    }
+  }
+
+  use(device) {
     if (device !== this.device) {
       if (this.device) {
         this.disconnect();

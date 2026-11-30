@@ -1,10 +1,15 @@
 // Badge geometry in millimetres, taken from hardware/PCB/Cool-S-Budget.brd.
-// The front of the badge is the PCB's top view, worn upside down compared with the PCB
-// file (y pointing up there): what the PCB has at the top is at the bottom of the badge.
-// Turning it 180° keeps x and y within the board's 1.21–48.07 by 0.47–132.89 mm.
+// The front of the badge is the PCB's top view, worn the way the PCB file shows it. That file
+// has y pointing up, the screen down, so y is mirrored within the board's 0.47–132.89 mm.
+// (Up to Dec 2026 the model was drawn turned by 180°: as the S looks the same either way,
+// that only showed as every LED lighting up opposite where it was painted.)
 
 const PCB_WIDTH = 1.21 + 48.07;
-const flip = ([x, y]) => [PCB_WIDTH - x, y];
+const PCB_HEIGHT = 0.47 + 132.89;
+const toScreen = ([x, y]) => [x, PCB_HEIGHT - y];
+// The outlines below were traced in the old, turned coordinates: turn each point back.
+const turnPath = (path) => path.replace(/(-?\d*\.?\d+) (-?\d*\.?\d+)/g,
+  (_, x, y) => `${(PCB_WIDTH - x).toFixed(2)} ${(PCB_HEIGHT - y).toFixed(2)}`);
 
 // LED centres in chain order. The data line enters at U32, so U32 is pixel 0
 // and U3 is pixel 29, matching the order the firmware reads image pixels in.
@@ -14,15 +19,15 @@ export const LEDS = [
   [14.5, 82], [17, 75], [23, 69], [29, 63], [36.7, 56.7], [37, 49], [37, 43], // U19–U13
   [37, 36], [36.82, 29.36], [31.66, 22.55], [25.66, 16.9], [20.26, 22.45], // U12–U8
   [15.45, 29.17], [15, 36], [15, 43], [15, 50], [15, 56], // U7–U3
-].map(flip);
+].map(toScreen);
 
 export const LED_COUNT = LEDS.length;
 
 // The Cool S line art the board was designed from, hardware/PCB/Cool_S.svg.
 // The board outline is that file's outer edge, imported at 0.013275 mm per unit and
-// moved by (-26, 0.25) mm; the same transform, then the 180° turn, gives these coordinates.
+// moved by (-26, 0.25) mm, then turned by 180°, gives these coordinates; turnPath undoes the turn.
 // OUTER is the outer edge, INNER the inside of the lines, so the lines are what lies between.
-export const OUTER = (
+export const OUTER = turnPath(
   'M25.68 131.50C26.27 130.68 28.74 127.17 31.18 123.71C37.58 114.65 40.79 110.09 44.65 104.62L48.07 99.79L48.07 87.57' +
   'C48.07 75.49 48.07 75.36 47.80 75.15C46.92 74.42 36.15 64.42 36.16 64.34' +
   'C36.19 64.26 38.53 62.05 45.84 55.22L48.05 53.15L48.07 43.30L48.07 33.45L42.60 25.71' +
@@ -34,7 +39,7 @@ export const OUTER = (
   'C12.34 115.61 16.27 121.17 17.14 122.38C17.99 123.59 19.10 125.17 19.62 125.90' +
   'C21.13 128.06 24.46 132.79 24.56 132.89C24.60 132.95 25.11 132.31 25.68 131.50Z'
 );
-export const INNER = (
+export const INNER = turnPath(
   'M23.80 128.39C23.35 127.74 18.53 120.92 13.09 113.22L3.21 99.22L3.21 88.26L3.21 77.31L7.52 73.26' +
   'C9.90 71.03 12.16 68.93 12.53 68.60L13.22 67.99L18.20 72.64L23.18 77.28L23.24 88.21' +
   'C23.31 98.70 23.32 99.14 23.56 99.40C23.91 99.79 24.70 99.79 25.05 99.40' +
@@ -54,7 +59,7 @@ export const INNER = (
 );
 
 // Side buttons, at PCB y 87.5 and 43.4.
-export const BUTTONS = [[1.2, 87.5], [48.07, 87.5], [1.2, 43.4], [48.07, 43.4]].map(flip);
+export const BUTTONS = [[1.2, 87.5], [48.07, 87.5], [1.2, 43.4], [48.07, 43.4]].map(toScreen);
 
 // What the drawing covers, with a margin for the buttons.
 export const VIEW = { x: -2, y: -1, width: 52.3, height: 135.4 };

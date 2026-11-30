@@ -28,9 +28,10 @@ function pixelAt(rgba, i) {
   return (toSrgb(LINEAR[rgba[i]] * f) << 16) | (toSrgb(LINEAR[rgba[i + 1]] * f) << 8) | toSrgb(LINEAR[rgba[i + 2]] * f);
 }
 
-// The first LED_COUNT pixels, row by row: what the badge showed of a large picture so far.
-function crop(rgba, width, height) {
-  const count = Math.min(LED_COUNT, width * height);
+// What the badge shows of a large picture: the first LED_COUNT pixels, of a PNG row by row,
+// of a GIF from its first row only.
+function crop(rgba, width, height, folder = 'png') {
+  const count = Math.min(LED_COUNT, folder === 'gif' ? width : width * height);
   return Array.from({ length: count }, (_, i) => pixelAt(rgba, i * 4));
 }
 
@@ -264,6 +265,26 @@ function gifFrames(data, onFrame) {
 }
 
 /*
+ * What the badge shows of a picture, frame by frame: { frames: [[pixel, ...], ...], delays }, each frame
+ * LED_COUNT pixels, black where the picture has none. size is { width, height } from the file's header.
+ */
+export async function badgeFrames(data, folder, { width, height }) {
+  if (!width || !height || width * height > MAX_PIXELS) throw new Error('The picture is too large to open.');
+  const pad = (pixels) => [...pixels, ...new Array(LED_COUNT - pixels.length).fill(0)];
+  if (folder === 'png') return { frames: [pad(crop(await pngPixels(data), width, height))], delays: [0] };
+  const result = { frames: [], delays: [] };
+  let work = 0;
+  gifFrames(data, (rgba, delay) => {
+    work += width * height;
+    if (work > MAX_WORK) throw new Error('The animation is too large to open.');
+    result.frames.push(pad(crop(rgba, width, height, folder)));
+    result.delays.push(delay);
+  });
+  if (!result.frames.length) throw new Error('The GIF has no pictures.');
+  return result;
+}
+
+/*
  * Both ways of fitting a picture: { crop, scale }, each { frames: [[pixel, ...], ...], delays }.
  * size is { width, height } from the file's header. Throws if the picture cannot be read.
  */
@@ -277,7 +298,7 @@ export async function fitImage(data, folder, { width, height }) {
   const add = (rgba, delay) => {
     work += width * height;
     if (work > MAX_WORK) throw new Error('The animation has too many large frames to shrink in the browser.');
-    result.crop.frames.push(crop(rgba, width, height));
+    result.crop.frames.push(crop(rgba, width, height, folder));
     result.scale.frames.push(scale(rgba));
     result.crop.delays.push(delay);
     result.scale.delays.push(delay);

@@ -6,8 +6,10 @@ import { app } from './app.js';
 import { $, el, notify, confirmDialog, promptDialog } from './dom.js';
 import { FORMATS, blocksFor, formatBytes } from './formats.js';
 import {
-  refreshMedia, storageInfo, fileManagerSupported, singleDefault, defaultFor, defaultKind, makeDefault,
+  refreshMedia, showFile, storageInfo, fileManagerSupported, singleDefault, defaultFor, defaultKind, makeDefault,
 } from './media.js';
+import { editScript } from './code.js';
+import { editImage } from './draw.js';
 
 // Left free for littlefs copy-on-write and the settings the badge saves itself, as in media.js.
 const RESERVED_BLOCKS = 2;
@@ -118,6 +120,13 @@ function renderEntry(entry) {
       info.unshift(el('span', { className: 'tag' }, label[0].toUpperCase() + label.slice(1)));
     } else if (kind) {
       actions.push(button('Make default', `Make ${entry.name} the ${label}`, () => makeDefault(kind, path)));
+    }
+    // files the badge shows open in the Draw or Code tab
+    const [, folder] = path.match(/^(gif|png|lua)\/[^/]+$/) ?? [];
+    if (folder && FORMATS[folder].extension.test(entry.name)) {
+      const edit = () => (folder === 'lua' ? editScript(entry.name) : editImage(folder, entry.name));
+      actions.push(button('Show', `Show ${entry.name} on the badge`, () => showFile(folder, entry.name), { browse: true }));
+      actions.push(button('Edit', `Edit ${entry.name}`, edit, { browse: true }));
     }
     actions.push(button('Download', `Download ${entry.name}`, () => download(path), { browse: true }));
   }

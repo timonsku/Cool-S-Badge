@@ -275,7 +275,7 @@ async function uploadScript(run) {
   update();
   try {
     const uploaded = await uploadFiles([new File([data], file)],
-      { folder: 'lua', progress: showProgress, replace: true });
+      { folder: 'lua', progress: showProgress, replace: true, show: false });
     if (!uploaded) return;
     savedText = text();
     save();

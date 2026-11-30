@@ -156,7 +156,13 @@
 
           <h2>Color</h2>
           <div class="picker">
-            <button id="draw-color" type="button" class="color-well" aria-label="Paint color. Click to change it"></button>
+            <div class="well-tools">
+              <button id="draw-color" type="button" class="color-well" aria-label="Paint color. Click to change it"></button>
+              <button id="draw-pipette" type="button" class="pipette" aria-pressed="false" title="Pick up a color from an LED"
+                aria-label="Pipette: pick up the color of an LED">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 3.3a2.4 2.4 0 0 0-3.4 0l-2.9 2.9-1.3-1.3-1.4 1.4 1.3 1.3-7.4 7.4a2 2 0 0 0-.6 1.4v1.7L3 19.9 4.1 21l1.8-2h1.7a2 2 0 0 0 1.4-.6l7.4-7.4 1.3 1.3 1.4-1.4-1.3-1.3 2.9-2.9a2.4 2.4 0 0 0 0-3.4zM7.6 17H7v-.6l7.4-7.4.6.6z"/></svg>
+              </button>
+            </div>
             <div id="draw-swatches" class="swatches" role="group" aria-label="Preset colors"></div>
           </div>
           <div class="palette-bar">
@@ -175,7 +181,7 @@
             <button id="draw-custom-clear" type="button" class="link">Clear colors</button>
             <button id="palette-delete" type="button" class="link">Delete palette</button>
           </div>
-          <p class="hint">Touch an LED, or drag across several, to paint them. Off switches an LED off.<span class="mouse-only"> Alt-click an LED to pick up its color.</span></p>
+          <p class="hint">Touch an LED, or drag across several, to paint them. Off switches an LED off. The pipette under the color picks up the color of the next LED you touch.<span class="mouse-only"> Alt-click an LED does the same.</span></p>
           <div class="row">
             <button id="draw-fill" type="button">Fill all</button>
             <button id="draw-clear" type="button">Clear</button>

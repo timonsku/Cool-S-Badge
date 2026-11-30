@@ -71,7 +71,11 @@ $('#go-firmware').addEventListener('click', () => {
   $('#tab-firmware').focus();
 });
 
+// set once Connect is pressed, which the reconnect after a reload then leaves alone
+let chosen = false;
+
 async function connect() {
+  chosen = true;
   try {
     await app.smp.choose();
   } catch (error) {
@@ -82,7 +86,25 @@ async function connect() {
     notify(`Could not open the Bluetooth device picker: ${reason ?? 'no reason given'}`, 'error');
     return;
   }
+  await open();
+}
 
+// The badge connected before the reload, without the device picker. Quiet when it is not in range.
+let looking = false;
+
+async function reconnectRemembered() {
+  looking = true;
+  app.changed();
+  const device = await app.smp.remembered();
+  looking = false;
+  app.changed();
+  // Connect was pressed meanwhile
+  if (!device || chosen || app.ready || app.busy) return;
+  app.smp.use(device);
+  await open();
+}
+
+async function open() {
   await app.run(async () => {
     connecting = true;
     app.changed();
@@ -96,6 +118,7 @@ async function connect() {
       await connectConsole();
       if (!app.smp.connected) return;
       app.ready = true;
+      app.smp.remember(true);
       await checkUpdateResult();
     } catch (error) {
       app.smp.disconnect();
@@ -111,6 +134,8 @@ const onConnectClick = () => {
     stopWaiting();
   } else if (app.ready) {
     disconnecting = true;
+    // disconnected on purpose: the next reload stays disconnected
+    app.smp.remember(false);
     app.smp.disconnect();
     disconnecting = false;
   } else {
@@ -137,6 +162,7 @@ app.addEventListener('change', () => {
   const reconnecting = isUpdating() && !app.ready;
   let label = 'Not connected';
   if (connecting && !app.ready) label = 'Connecting…';
+  else if (looking && !app.ready) label = 'Looking for the badge…';
   else if (reconnecting) label = 'Reconnecting…';
   else if (app.ready) label = app.smp.device.name ?? 'Connected';
 
@@ -207,3 +233,4 @@ async function checkBrowser() {
 
 app.changed();
 checkBrowser();
+reconnectRemembered();
