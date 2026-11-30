@@ -98,6 +98,14 @@ html { scroll-padding-top: 72px; }
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+  /* a white burger instead of the browser's arrow, to show it opens the sections */
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 48px;
+  background-image: url("menu.svg");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 24px 24px;
 }
 .tabs-menu option { background: var(--mask); color: var(--ink); }
 
