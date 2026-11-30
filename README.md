@@ -13,7 +13,7 @@ Needs Chrome or Edge (Windows, macOS, Android, ChromeOS) or Bluefy on iOS (https
 The Media tab needs firmware v0.7+.
 
 The badge switches through uploaded files with its lower buttons, see "Buttons" below. It needs firmware newer than v0.6 for that.
-The LEDs show the first 30 pixels of an image, row by row. PNGs over 1024 pixels or 16 KB are not shown.
+The LEDs show the first 30 pixels of an image, row by row. PNGs over 1024 pixels or 16 KB are not shown. When a PNG or GIF larger than 30×1 is uploaded, the web UI asks whether to crop it to those first 30 pixels or scale the whole picture down to 30×1, and uploads that smaller file instead. Every frame of a GIF is shrunk the same way.
 
 The Draw tab paints pictures and animations on a model of the badge. One frame uploads as a 30×1 PNG, more frames as a 30×1 GIF. The drawing is kept in the browser between visits.
 

@@ -306,6 +306,14 @@ dialog::backdrop { background: rgb(21 23 28 / 45%); }
 dialog p { overflow-wrap: anywhere; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
+/* the crop or scale down choice for large pictures */
+.fit-files { display: grid; gap: 12px; margin-bottom: 16px; }
+.fit-file { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+.fit-file .name { grid-column: 1 / -1; font-weight: 600; overflow-wrap: anywhere; }
+.fit-file .name small { color: var(--muted); font-weight: normal; }
+.fit-file span { color: var(--muted); font-size: 14px; }
+.fit-strip { width: 100%; height: 14px; border: 2px solid var(--ink); border-radius: 3px; background: #000; image-rendering: pixelated; }
+
 /* drawing */
 .studio { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 24px; align-items: start; }
 .stage {

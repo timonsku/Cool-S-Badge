@@ -4,6 +4,9 @@ import { FORMATS, blocksFor, deviceName, uniqueName, formatBytes } from './forma
 import { createZip, readZip } from './zip.js';
 import { editScript } from './code.js';
 import { setupBrowser, refreshBrowser, resetBrowser, updateBrowser } from './files.js';
+import { LED_COUNT } from './badge-layout.js';
+import { tooLarge, fitImage } from './image-resize.js';
+import { encodePng, encodeGif } from './image-encode.js';
 
 // Left free for littlefs copy-on-write and the settings the badge saves itself.
 const RESERVED_BLOCKS = 2;
@@ -346,16 +349,42 @@ export function uploadFiles(selected, { folder = dir, progress = showProgress, r
         continue;
       }
       const data = new Uint8Array(await file.arrayBuffer());
-      if (!inspect(data)) {
+      const size = inspect(data);
+      if (!size) {
         const hint = folder === 'lua' ? ' Scripts have to be Lua source text of at most 12 KB.' : '';
         notify(`${file.name} does not contain a valid ${label} ${noun}.${hint}`, 'error');
         continue;
       }
       const name = uniqueName(deviceName(file.name, folder), names);
       names.add(name);
-      queue.push({ name, data });
+      queue.push({ name, data, size, file: file.name });
     }
     if (!queue.length) return;
+
+    // pictures larger than the LEDs: shrink them in the browser and upload that instead
+    const large = queue.filter((item) => !FORMATS[folder].script && tooLarge(item.size));
+    if (large.length) {
+      progress(`Reading ${large.length === 1 ? large[0].file : `${large.length} pictures`}`);
+      for (const item of large) {
+        try {
+          item.fit = await fitImage(item.data, folder, item.size);
+        } catch (error) {
+          notify(`${item.file} could not be shrunk: ${error.message}`, 'error');
+          queue.splice(queue.indexOf(item), 1);
+        }
+      }
+      progress(null);
+      const fitting = large.filter((item) => item.fit);
+      if (fitting.length) {
+        const way = await fitDialog(fitting, folder);
+        if (!way) return;
+        for (const item of fitting) {
+          const { frames, delays } = item.fit[way];
+          item.data = folder === 'png' ? await encodePng(frames[0]) : encodeGif(frames, delays);
+        }
+      }
+      if (!queue.length) return;
+    }
 
     const existing = new Set(filesIn(folder).map(({ name }) => name));
     const replaced = queue.filter(({ name }) => existing.has(name));
@@ -396,6 +425,64 @@ export function uploadFiles(selected, { folder = dir, progress = showProgress, r
     }
     if (uploaded) notify(`Uploaded ${uploaded} ${label} ${uploaded === 1 ? 'file' : 'files'}.`, 'success');
   }).then(() => uploaded);
+}
+
+// Asks whether to crop or scale down the pictures in items ({ file, size, fit }, see fitImage),
+// showing both on a row of LEDs. Resolves to 'crop', 'scale' or null.
+const FIT_SHOWN = 4;
+
+function fitDialog(items, folder) {
+  const dialog = $('#fit');
+  const one = items.length === 1;
+  $('#fit-message').textContent =
+    `The badge has ${LED_COUNT} LEDs in a row and only shows the first ${LED_COUNT} pixels of ` +
+    `${one ? 'this picture' : 'these pictures'}. Crop keeps those pixels, scale down shrinks the whole ` +
+    `picture to ${LED_COUNT} × 1. The smaller file is uploaded instead.`;
+
+  let open = true;
+  const strip = ({ frames, delays }) => {
+    const canvas = el('canvas', { className: 'fit-strip', width: LED_COUNT, height: 1 });
+    const context = canvas.getContext('2d');
+    const draw = (pixels) => {
+      const image = context.createImageData(LED_COUNT, 1);
+      image.data.fill(0);
+      pixels.forEach((color, i) => image.data.set([color >> 16, (color >> 8) & 0xff, color & 0xff], i * 4));
+      for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
+      context.putImageData(image, 0, 0);
+    };
+    // animations play as browsers do, which show delays under 2 as 10
+    let frame = 0;
+    const step = () => {
+      if (!open) return;
+      draw(frames[frame]);
+      const delay = delays[frame] < 2 ? 10 : delays[frame];
+      frame = (frame + 1) % frames.length;
+      if (frames.length > 1) setTimeout(step, delay * 10);
+    };
+    step();
+    return canvas;
+  };
+
+  const list = $('#fit-files');
+  list.replaceChildren(...items.slice(0, FIT_SHOWN).map(({ file, size, fit }) => el('div', { className: 'fit-file' },
+    el('div', { className: 'name' }, file, ' ', el('small', {}, `${size.width} × ${size.height}` +
+      (fit.crop.frames.length > 1 ? `, ${fit.crop.frames.length} frames` : ''))),
+    el('span', {}, 'Crop'), strip(fit.crop),
+    el('span', {}, 'Scale down'), strip(fit.scale),
+  )));
+  if (items.length > FIT_SHOWN) {
+    list.append(el('p', { className: 'hint' }, `and ${items.length - FIT_SHOWN} more ${folder.toUpperCase()} files`));
+  }
+
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => {
+      open = false;
+      list.replaceChildren();
+      resolve(['crop', 'scale'].includes(dialog.returnValue) ? dialog.returnValue : null);
+    }, { once: true });
+  });
 }
 
 // What firmware without walk() can still back up: the files the badge knows by name.

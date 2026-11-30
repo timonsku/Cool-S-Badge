@@ -154,7 +154,7 @@ function writeTable(out, { list, bits }) {
   for (let i = 0; i < 1 << bits; i++) out.rgb(list[i] ?? BLACK);
 }
 
-// frames: arrays of pixels, all the same length. delay: centiseconds per frame.
+// frames: arrays of pixels, all the same length. delay: centiseconds, one for all frames or a list.
 export function encodeGif(frames, delay) {
   const width = frames[0].length;
   const all = palette(frames.flat());
@@ -173,9 +173,9 @@ export function encodeGif(frames, delay) {
   out.ascii('NETSCAPE2.0');
   out.u8(3, 1, 0, 0, 0);
 
-  for (const frame of frames) {
+  for (const [i, frame] of frames.entries()) {
     out.u8(0x21, 0xf9, 4, 1 << 2); // graphic control: leave the frame in place, no transparency
-    out.u16le(delay);
+    out.u16le(Array.isArray(delay) ? delay[i] : delay);
     out.u8(0, 0);
 
     const table = global ?? palette(frame);
