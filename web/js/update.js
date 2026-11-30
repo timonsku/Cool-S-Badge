@@ -430,7 +430,13 @@ export function setupUpdate(onReconnect) {
     );
   });
   app.addEventListener('change', update);
-  $('#fw-available-show').addEventListener('click', () => $('#tab-firmware').click());
+  // the Firmware Update tab, then its upgrade button's confirmation
+  $('#fw-available-show').addEventListener('click', () => {
+    $('#tab-firmware').click();
+    const install = $('#fw-upgrade-install');
+    install.scrollIntoView({ block: 'nearest' });
+    if (!install.disabled) install.click();
+  });
   $('#fw-available-dismiss').addEventListener('click', () => {
     dismissed = $('#fw-available').dataset.key;
     updateRemote();
