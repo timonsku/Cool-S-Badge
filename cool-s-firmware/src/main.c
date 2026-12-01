@@ -200,7 +200,9 @@ LOG_MODULE_REGISTER(app);
  * Buttons, as the input thread sees them. Bottom right and bottom left step
  * forwards and backwards through all files: the pictures, then the GIFs,
  * then the Lua scripts. They act on release, and not at all if the press was
- * part of a combination or answered the upload prompt. The top two are the
+ * part of a combination, answered the upload prompt or was held to change the
+ * brightness (check_brightness_hold()). Both pressed together twice show the
+ * battery (check_battery_double_click()). The top two are the
  * Lua script's, see lua_anim_input(), apart from their combinations.
  */
 enum {
@@ -213,6 +215,7 @@ enum {
 static volatile bool button_held[BUTTON_COUNT];
 // a release without a press seen, like a button held through boot, does nothing
 static bool button_spent[BUTTON_COUNT] = {true, true, true, true};
+static volatile int64_t button_down_at[BUTTON_COUNT];
 
 /* requests from the input and Bluetooth threads, handled by the main loop */
 enum {
@@ -233,6 +236,11 @@ static atomic_t requests;
 static volatile int selected;
 
 #define SET_DEFAULT_HOLD_MS 3000
+/* both bottom buttons pressed again within this shows the battery */
+#define DOUBLE_CLICK_MS 600
+/* a bottom button held alone this long changes the brightness instead of the file */
+#define BRIGHTNESS_HOLD_MS 500
+#define BRIGHTNESS_STEP_MS 100
 #define POWER_OFF_HOLD_MS 1000
 #define BATTERY_SHOW_MS 3000
 /* for the battery voltage to recover once the LEDs are off, before it is read */
@@ -278,8 +286,8 @@ int recovery_timeout = 0;
 int shutdown_timeout = 0;
 
 /*
- * Any button but the top right one wakes the badge. Waking is a reset, and
- * the top right button held during a reset starts USB recovery.
+ * Any button but the top left one (button0, MCUboot's) wakes the badge. Waking
+ * is a reset, and the top left button held during a reset starts USB recovery.
  */
 static const struct gpio_dt_spec wakeup_buttons[] = {
 	GPIO_DT_SPEC_GET(DT_NODELABEL(button1), gpios),
@@ -301,10 +309,12 @@ void clear_display();
 void display_debug();
 void display_warn();
 void display_upload_prompt();
+static void display_upload_progress(uint32_t permille);
 void display_flash_white();
 void render();
 void check_for_recovery_mode();
 void check_power_off();
+void check_brightness_hold();
 void playback_animation(struct pixel_animation *animation);
 void display_state_set(enum display_state state);
 void display_state_process();
@@ -1076,6 +1086,31 @@ static void check_battery_combo(int index, bool pressed, bool consumed)
 	}
 }
 
+// Both bottom buttons pressed together twice in quick succession, like a double click.
+static void check_battery_double_click(int index, bool pressed, bool consumed)
+{
+	static int64_t first;
+	bool bottom = index == BUTTON_BOTTOM_RIGHT || index == BUTTON_BOTTOM_LEFT;
+	int other = index == BUTTON_BOTTOM_RIGHT ? BUTTON_BOTTOM_LEFT : BUTTON_BOTTOM_RIGHT;
+
+	if (consumed) {
+		first = 0;
+		return;
+	}
+	if (!pressed || !bottom || !button_held[other] ||
+	    button_held[BUTTON_TOP_RIGHT] || button_held[BUTTON_TOP_LEFT]) {
+		return;
+	}
+	// the second of the two went down: one click of the pair
+	int64_t now = k_uptime_get();
+	if (first && now - first < DOUBLE_CLICK_MS) {
+		atomic_or(&requests, REQUEST_SHOW_BATTERY);
+		first = 0;
+	} else {
+		first = now;
+	}
+}
+
 static void input_event_callback(struct input_event *evt, void *user_data)
 {
 	int index = button_index(evt->code);
@@ -1086,6 +1121,10 @@ static void input_event_callback(struct input_event *evt, void *user_data)
 	// presses that answer the upload prompt must not also act on the display
 	bool consumed = update_approval_button(index, evt->value);
 	check_battery_combo(index, evt->value, consumed);
+	check_battery_double_click(index, evt->value, consumed);
+	if (evt->value) {
+		button_down_at[index] = k_uptime_get();
+	}
 	LOG_INF("Button %d %s", index, evt->value ? "pressed" : "released");
 	// the script sees every press and release of the top buttons, as they happen
 	if (!consumed && (index == BUTTON_TOP_LEFT || index == BUTTON_TOP_RIGHT)) {
@@ -1152,6 +1191,35 @@ void display_upload_prompt()
 	}
 	for(int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		pixels[i] = (struct led_rgb){.r = level, .g = level * 2 / 3, .b = 0};
+	}
+	int rc = led_strip_update_rgb(strip, pixels, STRIP_NUM_PIXELS);
+	if (rc) {
+		LOG_ERR("couldn't update strip: %d", rc);
+	}
+}
+
+// How much of a firmware upload arrived, LEDs along the chain lit blue, the next one pulsing.
+// Fixed levels like the prompt, as the brightness can be zero.
+static void display_upload_progress(uint32_t permille)
+{
+	const uint32_t period_ms = 1000;
+	uint32_t t = k_uptime_get_32() % period_ms;
+	uint32_t ramp = (t < period_ms / 2) ? t : period_ms - t; // 0..500
+	int lit = (int)(permille * STRIP_NUM_PIXELS / 1000);
+
+	if(!regulator_is_enabled(led_en)) {
+		regulator_enable(led_en);
+		k_sleep(K_USEC(500));
+	}
+	for(int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		if(i < lit) {
+			pixels[i] = (struct led_rgb){.r = 0, .g = 24, .b = 64};
+		}else if(i == lit) {
+			uint8_t level = 4 + 60 * ramp / 500;
+			pixels[i] = (struct led_rgb){.r = 0, .g = level * 3 / 8, .b = level};
+		}else{
+			pixels[i] = (struct led_rgb){.r = 0, .g = 0, .b = 2};
+		}
 	}
 	int rc = led_strip_update_rgb(strip, pixels, STRIP_NUM_PIXELS);
 	if (rc) {
@@ -1346,6 +1414,37 @@ void check_power_off(){
 }
 
 // hold the bottom two buttons to make the file that is showing the default
+// Bottom right held alone brightens, bottom left dims, in steps that grow with the
+// brightness so the dark end is as slow to the eye as the bright one. Saved like a
+// change from the app. The file does not change when it is let go.
+void check_brightness_hold(){
+	static int64_t next_step;
+	int held = -1;
+
+	if (button_held[BUTTON_BOTTOM_RIGHT] != button_held[BUTTON_BOTTOM_LEFT] &&
+	    !button_held[BUTTON_TOP_RIGHT] && !button_held[BUTTON_TOP_LEFT]) {
+		held = button_held[BUTTON_BOTTOM_RIGHT] ? BUTTON_BOTTOM_RIGHT : BUTTON_BOTTOM_LEFT;
+	}
+	int64_t now = k_uptime_get();
+	// part of a combination or the upload prompt, or not held long enough yet
+	if (held < 0 || update_approval_waiting() ||
+	    (button_spent[held] && !next_step) || now - button_down_at[held] < BRIGHTNESS_HOLD_MS) {
+		next_step = 0;
+		return;
+	}
+	button_spent[held] = true;
+	if (next_step && now < next_step) {
+		return;
+	}
+	next_step = now + BRIGHTNESS_STEP_MS;
+
+	int brightness = badge_settings_brightness();
+	int step = MAX(1, brightness / 12);
+	// not quite dark, which would look like the badge is off
+	brightness = held == BUTTON_BOTTOM_RIGHT ? MIN(100, brightness + step) : MAX(1, brightness - step);
+	badge_settings_set_brightness(brightness);
+}
+
 void check_set_default(){
 	static int64_t hold_until;
 	static bool done;
@@ -1518,6 +1617,7 @@ int main(void)
 
 	
 	bool prompting = false;
+	uint32_t upload_permille;
 
 	for (;;) {
 
@@ -1526,6 +1626,11 @@ int main(void)
 			prompting = true;
 			display_upload_prompt();
 			k_sleep(K_MSEC(20));
+		}else if(update_approval_progress(&upload_permille)) {
+			// the picture or script pauses until the upload ends or stalls
+			prompting = true;
+			display_upload_progress(upload_permille);
+			k_sleep(K_MSEC(40));
 		}else{
 			if(prompting) {
 				prompting = false;
@@ -1558,6 +1663,7 @@ int main(void)
 		check_for_recovery_mode();
 		check_power_off();
 		check_set_default();
+		check_brightness_hold();
 		update_trial_poll(storage_ok && bluetooth_ok);
 		
 	}

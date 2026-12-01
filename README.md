@@ -51,9 +51,10 @@ Firmware update approval
 Applies to firmware newer than v0.6.
 - An update has to be allowed on the badge. When it breathes yellow, press each of the four buttons twice within 30 seconds.
   If it breathes yellow and you did not start an update, don't press anything, it will time out by itself.
+- While the firmware comes in, the LEDs fill up in blue along the chain with its progress (firmware v0.11 and newer).
 - New firmware confirms itself after running properly for 30 seconds. If it crashes or hangs before that, the previous firmware comes back by itself. Switching the badge off during those 30 seconds also brings the previous one back.
 - In Device Manager use "Test and Confirm". "Confirm only" makes an update permanent before it has ever run.
-- USB recovery stays available: hold the top right button while the badge resets.
+- USB recovery stays available: hold the top left button while the badge resets.
 
 OTA Firmware Update
 ----------------
@@ -82,17 +83,18 @@ iOS: https://apps.apple.com/us/app/ipixel-color/id1562961996
 Turn On/Off
 ----------------
 Hold the top two buttons for a second, until the LEDs go dark, then let go to turn off.
-Press any button except the top right one to turn back on.
+Press any button except the top left one to turn back on.
 Firmware up to v0.6 used the bottom two buttons for this.
 
 Buttons
 ----------------
 Applies to firmware v0.10 and newer.
 - Bottom right / bottom left: next / previous file. The badge steps through all pictures in the png folder, then the GIFs in the gif folder, then the Lua scripts in the lua folder, and round again.
+- Hold bottom right / bottom left: brighter / darker, slowly, until you let go (firmware v0.11 and newer). It stops just short of dark, and the new brightness is kept like one set in the web UI.
 - Top right / top left: buttons for the Lua script that is running, see `input()` in [docs/LUA.md](docs/LUA.md). Scripts that don't use them ignore them.
 - The badge starts with its one default file: the file `settings.cbor` names (`default_file`, a path such as `png/cat.png`). Without one, or when that file is gone, it starts with the first file it has, in the order above. Files in the root, like default.png from older firmware, are not shown any more. Renaming or deleting the file through the web UI keeps the setting pointing at it or clears it.
 - Hold the bottom two for 3 seconds: the file that is showing becomes the default. The LEDs flash white to confirm. "Make default" in the web UI's Media tab does the same.
-- Press the top two together and let go at once: the LEDs show the battery percentage for 3 seconds, all 30 LEDs from 95 % and fewer below, green from 60 %, yellow from 30 %, red below. All blue means USB power: the badge reads its battery from its supply voltage, so there is no reading while it is plugged in. Holding them for a second turns the badge off instead. The web UI shows the battery next to the badge's name.
+- Press the top two together and let go at once: the LEDs show the battery percentage for 3 seconds, all 30 LEDs from 95 % and fewer below, green from 60 %, yellow from 30 %, red below. All blue means USB power: the badge reads its battery from its supply voltage, so there is no reading while it is plugged in. Holding them for a second turns the badge off instead. From firmware v0.11, pressing the bottom two together twice, like a double click, shows the battery as well. The web UI shows the battery next to the badge's name.
 - Hold all four for 10 seconds: restart into USB recovery.
 - Live drawings and pictures from the iPixel app are saved as png/ipixel.png, GIFs as gif/ipixel.gif, and become the default. Firmware up to v0.6 kept drawings in default.dat, the first start on newer firmware converts that file.
 - Updating from v0.9 or older: the default of the mode the badge started in becomes its default file, unless that was a file in the root.

@@ -336,13 +336,7 @@
     </section>
 
     <section id="panel-firmware" class="board" role="tabpanel" aria-labelledby="tab-firmware" hidden>
-      <h2>On the badge</h2>
-      <dl class="details">
-        <dt>Version</dt><dd id="fw-version">–</dd>
-        <dt>Image</dt><dd id="fw-hash" class="mono">–</dd>
-        <dt>State</dt><dd id="fw-state">–</dd>
-      </dl>
-
+      <!-- the release and a running update first, whichever install started it -->
       <div id="fw-upgrade" class="banner info" hidden>
         <p id="fw-upgrade-text"></p>
         <div class="row">
@@ -350,6 +344,27 @@
           <a id="fw-upgrade-notes" href="https://github.com/timonsku/Cool-S-Badge/releases" target="_blank" rel="noopener noreferrer">Release notes</a>
         </div>
       </div>
+
+      <div id="press-prompt" class="press-prompt" role="alert" hidden>
+        <h3>Press all 4 buttons on the badge twice</h3>
+        <ol>
+          <li>The badge breathes yellow while it waits.</li>
+          <li>Press <strong>all 4 buttons twice</strong>, one button after the other.</li>
+          <li>The update then continues by itself. You do not need to do anything here.</li>
+        </ol>
+        <p id="press-countdown" class="press-countdown" aria-live="off"></p>
+      </div>
+      <div class="progress">
+        <p id="update-status" class="status" role="status"></p>
+        <progress id="update-bar" max="1" aria-label="Update progress" hidden></progress>
+      </div>
+
+      <h2>On the badge</h2>
+      <dl class="details">
+        <dt>Version</dt><dd id="fw-version">–</dd>
+        <dt>Image</dt><dd id="fw-hash" class="mono">–</dd>
+        <dt>State</dt><dd id="fw-state">–</dd>
+      </dl>
 
       <h2>New firmware</h2>
       <p class="hint">
@@ -372,19 +387,6 @@
       <p id="firmware-installed" class="status success" hidden>The badge is already running this firmware.</p>
 
       <button id="install" type="button" class="primary" disabled>Update firmware</button>
-      <div id="press-prompt" class="press-prompt" role="alert" hidden>
-        <h3>Press all 4 buttons on the badge twice</h3>
-        <ol>
-          <li>The badge breathes yellow while it waits.</li>
-          <li>Press <strong>all 4 buttons twice</strong>, one button after the other.</li>
-          <li>The update then continues by itself. You do not need to do anything here.</li>
-        </ol>
-        <p id="press-countdown" class="press-countdown" aria-live="off"></p>
-      </div>
-      <div class="progress">
-        <p id="update-status" class="status" role="status"></p>
-        <progress id="update-bar" max="1" aria-label="Update progress" hidden></progress>
-      </div>
 
       <div id="fw-dev" class="dev-build" hidden>
         <h3>Development build</h3>

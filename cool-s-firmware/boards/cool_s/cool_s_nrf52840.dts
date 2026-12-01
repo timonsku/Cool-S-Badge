@@ -61,27 +61,29 @@
 		watchdog0 = &wdt0;
 	};
 	buttons {
-		// label corresponds to schematic name, just for better identification on the board
+		// label: the schematic name, and where the button is with the badge worn, LEDs facing
+		// out. The codes are the firmware's: 0 top right, 1 top left, 2 bottom right,
+		// 3 bottom left (main.c). The board's left and right were once taken mirrored.
 		compatible = "gpio-keys";
 		button0: button0 {
 			gpios = <&gpio1 15 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "SW1 Top Right";
-			zephyr,code = <INPUT_KEY_0>;
+			label = "SW1 Top Left";
+			zephyr,code = <INPUT_KEY_1>;
 		};
 		button1: button1 {
 			gpios = <&gpio1 13 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "SW4 Top Left";
-			zephyr,code = <INPUT_KEY_1>;
+			label = "SW4 Top Right";
+			zephyr,code = <INPUT_KEY_0>;
 		};
 		button2: button2 {
 			gpios = <&gpio0 29 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "SW3 Bottom Right";
-			zephyr,code = <INPUT_KEY_2>;
+			label = "SW3 Bottom Left";
+			zephyr,code = <INPUT_KEY_3>;
 		};
 		button3: button3 {
 			gpios = <&gpio0 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "SW2 Bottom Left";
-			zephyr,code = <INPUT_KEY_3>;
+			label = "SW2 Bottom Right";
+			zephyr,code = <INPUT_KEY_2>;
 		};
 	};
 };

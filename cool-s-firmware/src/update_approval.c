@@ -42,6 +42,9 @@ LOG_MODULE_REGISTER(update_approval);
 /* shorter than the 40 seconds Nordic's apps wait for the first chunk */
 #define APPROVAL_TIMEOUT	K_SECONDS(30)
 
+/* an upload that stopped for this long no longer shows its progress */
+#define PROGRESS_STALE_MS	5000
+
 #define SHA256_LEN	32
 #define SECTOR_SIZE	4096
 #define UPLOAD_SLOT_ID	FIXED_PARTITION_ID(slot1_partition)
@@ -66,6 +69,9 @@ static bool waiting;
 static bool granted;
 static uint8_t presses[UPDATE_APPROVAL_BUTTONS];
 static uint8_t held;
+/* the upload's progress, 0 when none is shown */
+static uint32_t received_permille;
+static int64_t received_at;
 
 bool update_approval_waiting(void)
 {
@@ -113,6 +119,26 @@ bool update_approval_button(unsigned int button, bool pressed)
 	return consumed;
 }
 
+bool update_approval_progress(uint32_t *permille)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	bool active = received_at && k_uptime_get() - received_at < PROGRESS_STALE_MS;
+
+	*permille = received_permille;
+	k_spin_unlock(&lock, key);
+
+	return active;
+}
+
+static void set_progress(size_t done, size_t total, bool active)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	received_permille = total ? MIN(1000, (uint32_t)((uint64_t)done * 1000 / total)) : 0;
+	received_at = active ? k_uptime_get() : 0;
+	k_spin_unlock(&lock, key);
+}
+
 static bool ask_for_presses(void)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
@@ -156,8 +182,14 @@ BT_CONN_CB_DEFINE(approval_conn_callbacks) = {
 static int check_chunk(const struct img_mgmt_upload_req *req)
 {
 	if (req->off != 0) {
-		return session == SESSION_UPLOADING ? MGMT_ERR_EOK : MGMT_ERR_EACCESSDENIED;
+		if (session != SESSION_UPLOADING) {
+			return MGMT_ERR_EACCESSDENIED;
+		}
+		set_progress(req->off + req->img_data.len, approved_size, true);
+		return MGMT_ERR_EOK;
 	}
+
+	set_progress(0, 0, false);
 
 	session = SESSION_NONE;
 
@@ -174,6 +206,7 @@ static int check_chunk(const struct img_mgmt_upload_req *req)
 	memcpy(approved_sha, req->data_sha.value, SHA256_LEN);
 	approved_size = req->size;
 	session = SESSION_UPLOADING;
+	set_progress(req->img_data.len, approved_size, true);
 
 	return MGMT_ERR_EOK;
 }
@@ -221,6 +254,7 @@ static enum mgmt_cb_return on_image_event(uint32_t event, enum mgmt_cb_return pr
 		}
 	} else if (event == MGMT_EVT_OP_IMG_MGMT_DFU_PENDING) {
 		/* "pending" here means that the last chunk has been written */
+		set_progress(0, 0, false);
 		verify_upload();
 	}
 
