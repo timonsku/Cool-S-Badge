@@ -264,3 +264,17 @@ async function checkBrowser() {
 app.changed();
 checkBrowser();
 reconnectRemembered();
+
+// Installable as an app, which then also works offline, see sw.js.
+async function registerWorker() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  try {
+    const registration = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    const urls = [location.href, ...performance.getEntriesByType('resource').map((entry) => entry.name)];
+    (registration.active ?? navigator.serviceWorker.controller)?.postMessage({ type: 'cache', urls });
+  } catch (error) {
+    console.warn('No offline copy:', error);
+  }
+}
+registerWorker();
