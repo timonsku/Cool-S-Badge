@@ -1,0 +1,6 @@
+/* Logs on the debug UART on J2, 115200 baud */
+/ {
+	chosen {
+		zephyr,console = &uart30;
+	};
+};

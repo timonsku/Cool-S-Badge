@@ -1,15 +1,15 @@
-// Turns pictures larger than the badge into one row of LED_COUNT pixels, by cropping or scaling down.
-// Pixels are 0xRRGGBB numbers, transparency is shown as black like on the badge.
+// Crops or scales pictures down to one row of LED_COUNT pixels.
+// Pixels are 0xRRGGBB numbers, transparency becomes black.
 
 import { LED_COUNT } from './badge-layout.js';
 
-// A tiny file can declare a huge canvas: refuse what would take seconds and hundreds of MB.
+// protects against tiny files that declare a huge canvas
 const MAX_PIXELS = 16 * 1024 * 1024;
 const MAX_WORK = 256 * 1024 * 1024; // pixels over all GIF frames
 
 export const tooLarge = ({ width, height }) => width > LED_COUNT || height > 1;
 
-// sRGB <-> linear light, so averaging red and green gives a bright yellow, not a dark one
+// convert to linear light for averaging
 const LINEAR = Float32Array.from({ length: 256 }, (_, v) => {
   const c = v / 255;
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -20,7 +20,7 @@ function toSrgb(linear) {
   return Math.max(0, Math.min(255, Math.round(c * 255)));
 }
 
-// Over black, as the badge shows it.
+// blended onto black
 function pixelAt(rgba, i) {
   const a = rgba[i + 3];
   if (a === 255) return (rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2];
@@ -28,14 +28,13 @@ function pixelAt(rgba, i) {
   return (toSrgb(LINEAR[rgba[i]] * f) << 16) | (toSrgb(LINEAR[rgba[i + 1]] * f) << 8) | toSrgb(LINEAR[rgba[i + 2]] * f);
 }
 
-// What the badge shows of a large picture: the first LED_COUNT pixels, of a PNG row by row,
-// of a GIF from its first row only.
+// The pixels the badge shows, the first LED_COUNT of a PNG or of a GIF's first row
 function crop(rgba, width, height, folder = 'png') {
   const count = Math.min(LED_COUNT, folder === 'gif' ? width : width * height);
   return Array.from({ length: count }, (_, i) => pixelAt(rgba, i * 4));
 }
 
-// Each column's share of the LEDs it covers, worked out once per picture.
+// Each column's share of the LEDs it covers
 function scaler(width, height) {
   const spans = [];
   for (let x = 0; x < width; x++) {
@@ -48,7 +47,6 @@ function scaler(width, height) {
   }
   const columns = new Float32Array(width * 3);
   const sums = new Float32Array(LED_COUNT * 3);
-  // every LED is covered by source columns adding up to one LED's width, times the rows
   const total = height;
 
   return (rgba) => {
@@ -95,7 +93,7 @@ async function pngPixels(data) {
   }
 }
 
-// GIF: decoded here, browsers only show GIFs and the WebCodecs decoder is missing on iOS.
+// GIFs are decoded here, as WebCodecs is missing on iOS.
 
 function lzwDecode(minCodeSize, data, pixelCount) {
   const out = new Uint8Array(pixelCount);
@@ -162,7 +160,7 @@ function lzwDecode(minCodeSize, data, pixelCount) {
   return out;
 }
 
-// Calls onFrame(rgba, delay) with the whole composed picture after each frame, delay in centiseconds.
+// Calls onFrame(rgba, delay) for each frame, delay in centiseconds.
 function gifFrames(data, onFrame) {
   let pos = 6;
   const u8 = () => data[pos++];
@@ -264,10 +262,7 @@ function gifFrames(data, onFrame) {
   return frames;
 }
 
-/*
- * What the badge shows of a picture, frame by frame: { frames: [[pixel, ...], ...], delays }, each frame
- * LED_COUNT pixels, black where the picture has none. size is { width, height } from the file's header.
- */
+/* The frames as shown on the badge: { frames: [[pixel, ...], ...], delays } */
 export async function badgeFrames(data, folder, { width, height }) {
   if (!width || !height || width * height > MAX_PIXELS) throw new Error('The picture is too large to open.');
   const pad = (pixels) => [...pixels, ...new Array(LED_COUNT - pixels.length).fill(0)];
@@ -284,10 +279,7 @@ export async function badgeFrames(data, folder, { width, height }) {
   return result;
 }
 
-/*
- * Both ways of fitting a picture: { crop, scale }, each { frames: [[pixel, ...], ...], delays }.
- * size is { width, height } from the file's header. Throws if the picture cannot be read.
- */
+/* Both ways of fitting a picture: { crop, scale }, each as returned by badgeFrames(). */
 export async function fitImage(data, folder, { width, height }) {
   if (!width || !height || width * height > MAX_PIXELS) {
     throw new Error(`${width} × ${height} pixels is too large to shrink in the browser.`);

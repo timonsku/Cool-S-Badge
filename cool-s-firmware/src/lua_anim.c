@@ -1,7 +1,4 @@
-/*
- * Runs one Lua script at a time for LED animations, see lua_anim.h and
- * docs/LUA.md. The Lua core comes from the lua_zephyr module.
- */
+/* Runs one Lua script at a time for LED animations, see docs/LUA.md */
 #include "lua_anim.h"
 
 #include <errno.h>
@@ -20,14 +17,15 @@
 #include <lualib.h>
 #include <luaz_utils.h>
 
+#include "accel.h"
+
 LOG_MODULE_REGISTER(lua_anim, LOG_LEVEL_INF);
 
 #define STRIP_NUM_PIXELS DT_PROP(DT_ALIAS(led_strip), chain_length)
 
 #define LUA_HEAP_SIZE (40 * 1024)
-/* the parser and VM recurse in C, LUAI_MAXCCALLS (CMakeLists.txt) bounds that */
+/* Lua's C recursion is limited by LUAI_MAXCCALLS (CMakeLists.txt) */
 #define LUA_STACK_SIZE (10 * 1024)
-/* lowest application priority: scripts only get the time nothing else needs */
 #define LUA_PRIORITY K_LOWEST_APPLICATION_THREAD_PRIO
 /* VM instructions between checks for a stop request */
 #define HOOK_INTERVAL 1000
@@ -36,13 +34,10 @@ LOG_MODULE_REGISTER(lua_anim, LOG_LEVEL_INF);
 #define DEFAULT_FPS 50
 #define MAX_FPS 100
 
-/* raised to unwind a script that is asked to stop */
+/* error raised to stop a script */
 #define STOP_MESSAGE "stopped"
 
-/*
- * LED centres in chain order, scaled to 0..255 across the LEDs: x from left to
- * right, y from top to bottom, as the badge is worn. From web/js/badge-layout.js.
- */
+/* LED positions from web/js/badge-layout.js, x and y scaled to 0..255 */
 static const uint8_t led_position[][2] = {
 	{244, 109}, {244, 92}, {244, 76}, {244, 61}, {244, 46}, {221, 30},
 	{181, 15}, {119, 0}, {60, 15}, {23, 30}, {0, 45}, {0, 61},
@@ -57,15 +52,14 @@ static struct k_thread lua_thread;
 static uint8_t heap_mem[LUA_HEAP_SIZE] __aligned(8);
 static struct sys_heap heap;
 
-/* what the script draws on, only the Lua thread uses it */
+/* the picture the script draws on */
 static struct led_rgb canvas[STRIP_NUM_PIXELS];
-/* the last frame shown, for the main loop */
+/* the last frame shown */
 static struct led_rgb shown[STRIP_NUM_PIXELS];
 static bool shown_fresh;
 static struct k_spinlock shown_lock;
 
 static char script_path[64];
-/* why the last script failed, for the web UI; under shown_lock */
 static char last_error[160];
 static int load_result;
 static int64_t started_at;
@@ -75,10 +69,9 @@ static atomic_t running;
 static K_SEM_DEFINE(start_sem, 0, 1);
 static K_SEM_DEFINE(loaded_sem, 0, 1);
 static K_SEM_DEFINE(idle_sem, 0, 1);
-/* given to cut a sleep() short when the script has to stop or a button changed */
+/* wakes sleep() early */
 static K_SEM_DEFINE(wake_sem, 0, 1);
 
-/* button changes waiting for the script's input() */
 struct input_event_msg {
 	uint32_t at; /* uptime in ms when it happened */
 	uint8_t button; /* enum lua_button */
@@ -89,9 +82,36 @@ static const char *const button_names[] = {
 	[LUA_BUTTON_LEFT] = "left",
 	[LUA_BUTTON_RIGHT] = "right",
 };
-/* uptime in ms of each button's last press or release, the script's start before the first */
+/* uptime in ms of each button's last change */
 static uint32_t last_change[ARRAY_SIZE(button_names)];
-/* input() is running: a sleep() in it does not start another one */
+struct motion_event_msg {
+	uint8_t event; /* enum accel_event */
+	uint8_t detail; /* enum accel_axis or enum accel_side */
+};
+K_MSGQ_DEFINE(motion_queue, sizeof(struct motion_event_msg), 8, 1);
+static const char *const event_names[] = {
+	[ACCEL_TAP] = "tap",
+	[ACCEL_DOUBLE_TAP] = "double_tap",
+	[ACCEL_FREEFALL] = "freefall",
+	[ACCEL_JOLT] = "jolt",
+	[ACCEL_STILL] = "still",
+	[ACCEL_MOVING] = "moving",
+	[ACCEL_ORIENTATION] = "orientation",
+};
+static const char *const axis_names[] = {
+	[ACCEL_AXIS_X] = "x",
+	[ACCEL_AXIS_Y] = "y",
+	[ACCEL_AXIS_Z] = "z",
+};
+static const char *const side_names[] = {
+	[ACCEL_SIDE_TOP] = "top",
+	[ACCEL_SIDE_BOTTOM] = "bottom",
+	[ACCEL_SIDE_LEFT] = "left",
+	[ACCEL_SIDE_RIGHT] = "right",
+	[ACCEL_SIDE_FRONT] = "front",
+	[ACCEL_SIDE_BACK] = "back",
+};
+/* prevents nested input() and motion() calls */
 static bool in_input;
 
 static void check_stop(lua_State *L)
@@ -115,10 +135,7 @@ static void publish(void)
 	k_spin_unlock(&shown_lock, key);
 }
 
-/*
- * pcall() that cannot catch a stop request: the stop error would otherwise
- * be caught again and again by a loop around pcall().
- */
+/* pcall() that lets stop requests through */
 static int l_pcall(lua_State *L)
 {
 	luaL_checkany(L, 1);
@@ -237,8 +254,8 @@ static int l_split(lua_State *L)
 /* ---- buttons ---- */
 
 /*
- * Calls the script's input(button, pressed, seconds) for each change waiting; scripts without it
- * ignore them. seconds is how long the button was up before a press, or held before a release.
+ * Calls the script's input(button, pressed, seconds) for each waiting change.
+ * seconds is the time since the button's previous change.
  */
 static void dispatch_input(lua_State *L)
 {
@@ -248,7 +265,7 @@ static void dispatch_input(lua_State *L)
 		return;
 	}
 	while (k_msgq_get(&input_queue, &msg, K_NO_WAIT) == 0) {
-		/* right across the 32-bit uptime wrapping; a press from just before the start is 0 */
+		/* handles the uptime wrapping around */
 		int32_t ms = MAX((int32_t)(msg.at - last_change[msg.button]), 0);
 
 		last_change[msg.button] = msg.at;
@@ -264,9 +281,32 @@ static void dispatch_input(lua_State *L)
 		in_input = false;
 		check_stop(L);
 	}
+
+	struct motion_event_msg motion;
+
+	while (k_msgq_get(&motion_queue, &motion, K_NO_WAIT) == 0) {
+		if (lua_getglobal(L, "motion") != LUA_TFUNCTION) {
+			lua_pop(L, 1);
+			continue;
+		}
+		lua_pushstring(L, event_names[motion.event]);
+		int args = 1;
+
+		if (motion.event == ACCEL_TAP || motion.event == ACCEL_DOUBLE_TAP) {
+			lua_pushstring(L, axis_names[motion.detail]);
+			args++;
+		} else if (motion.event == ACCEL_ORIENTATION) {
+			lua_pushstring(L, side_names[motion.detail]);
+			args++;
+		}
+		in_input = true;
+		lua_call(L, args, 0);
+		in_input = false;
+		check_stop(L);
+	}
 }
 
-/* waits until the uptime deadline, handing button changes to input() meanwhile */
+/* sleeps until the deadline while handling events */
 static void wait_until(lua_State *L, int64_t deadline)
 {
 	for (;;) {
@@ -289,6 +329,15 @@ void lua_anim_input(enum lua_button button, bool pressed)
 	}
 }
 
+void lua_anim_motion(enum accel_event event, uint8_t detail)
+{
+	struct motion_event_msg msg = {.event = event, .detail = detail};
+
+	if (atomic_get(&running) && k_msgq_put(&motion_queue, &msg, K_NO_WAIT) == 0) {
+		k_sem_give(&wake_sem);
+	}
+}
+
 /* ---- timing and shapes ---- */
 
 /* sleep(ms) */
@@ -305,6 +354,43 @@ static int l_sleep(lua_State *L)
 static int l_millis(lua_State *L)
 {
 	lua_pushinteger(L, (lua_Integer)(k_uptime_get() - started_at));
+	return 1;
+}
+
+/* accel(): x, y, z in g, nil without an accelerometer */
+static int l_accel(lua_State *L)
+{
+	float g[3];
+
+	if (accel_read(g) < 0) {
+		lua_pushnil(L);
+		return 1;
+	}
+	for (int i = 0; i < 3; i++) {
+		lua_pushnumber(L, (lua_Number)g[i]);
+	}
+	return 3;
+}
+
+/*
+ * sound(): vibration above 30 Hz in mg RMS since the last call, nil without an
+ * accelerometer. The first call starts listening.
+ */
+static bool listening;
+
+static int l_sound(lua_State *L)
+{
+	float mg;
+
+	if (!listening) {
+		listening = true;
+		accel_listen(true);
+	}
+	if (accel_sound(&mg) < 0) {
+		lua_pushnil(L);
+		return 1;
+	}
+	lua_pushnumber(L, (lua_Number)mg);
 	return 1;
 }
 
@@ -356,7 +442,7 @@ static int l_lerp(lua_State *L)
 
 /* ---- the led table ---- */
 
-/* LED numbers start at 1 and wrap around: 0 is the last LED, count + 1 the first */
+/* LED numbers start at 1 and wrap around */
 static int led_index(lua_State *L, int idx)
 {
 	lua_Integer i = (lua_Integer)floorf(luaL_checknumber(L, idx)) - 1;
@@ -374,7 +460,7 @@ static int l_led_set(lua_State *L)
 	return 0;
 }
 
-/* led.add(i, c): adds to what the LED already has, for overlapping effects */
+/* led.add(i, c): adds to the LED's colour */
 static int l_led_add(lua_State *L)
 {
 	int i = led_index(L, 1);
@@ -413,7 +499,7 @@ static int l_led_clear(lua_State *L)
 	return 0;
 }
 
-/* led.fade(f): every LED times f, 0.9 leaves a short trail */
+/* led.fade(f): multiplies every LED by f */
 static int l_led_fade(lua_State *L)
 {
 	lua_Number f = luaL_checknumber(L, 1);
@@ -442,7 +528,7 @@ static int l_led_rotate(lua_State *L)
 	return 0;
 }
 
-/* led.show(): displays what was drawn so far; drawing continues on the same picture */
+/* led.show(): displays the current picture */
 static int l_led_show(lua_State *L)
 {
 	check_stop(L);
@@ -476,6 +562,8 @@ static const luaL_Reg global_funcs[] = {
 	{"tri", l_tri},
 	{"clamp", l_clamp},
 	{"lerp", l_lerp},
+	{"accel", l_accel},
+	{"sound", l_sound},
 	{NULL, NULL},
 };
 
@@ -502,9 +590,8 @@ static void push_positions(lua_State *L, int axis)
 static void open_api(lua_State *L)
 {
 	luaz_openlibs(L);
-	/* as globals, like everywhere else Lua runs */
 	luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
-	/* Lua seeds from time(), which on the badge is only the uptime */
+	/* Lua's default seed is only the uptime here */
 	lua_getfield(L, -1, "randomseed");
 	lua_pushinteger(L, (lua_Integer)sys_rand32_get());
 	lua_call(L, 1, 0);
@@ -512,11 +599,7 @@ static void open_api(lua_State *L)
 	lua_pop(L, 2);
 
 	lua_pushglobaltable(L);
-	/*
-	 * Everything a script needs is a global. require() would reach zephyr.msleep,
-	 * which ignores stop requests, and the loaders could run bytecode or use stdio.
-	 * xpcall() could catch stop requests, pcall() is replaced for the same reason.
-	 */
+	/* Removed as they could catch or ignore stop requests, load bytecode or use stdio */
 	static const char *const removed[] = {"require", "load", "loadfile", "dofile", "xpcall"};
 	for (size_t i = 0; i < ARRAY_SIZE(removed); i++) {
 		lua_pushnil(L);
@@ -539,7 +622,7 @@ static void open_api(lua_State *L)
 	lua_setglobal(L, "led");
 }
 
-/* protected: opens the libraries and leaves the compiled script on the stack */
+/* opens the libraries and leaves the compiled script on the stack */
 static int load_script(lua_State *L)
 {
 	struct fs_dirent info;
@@ -559,7 +642,7 @@ static int load_script(lua_State *L)
 		return luaL_error(L, "%s: empty or larger than %d bytes", script_path,
 				  LUA_SCRIPT_MAX_SIZE);
 	}
-	/* a userdata, so the garbage collector frees it */
+	/* as userdata, so it gets garbage collected */
 	char *text = lua_newuserdatauv(L, info.size, 0);
 	fs_file_t_init(&file);
 	rc = fs_open(&file, script_path, FS_O_READ);
@@ -572,19 +655,16 @@ static int load_script(lua_State *L)
 		return luaL_error(L, "%s: read error (%d)", script_path, (int)got);
 	}
 
-	/* "@name" makes error messages read "name.lua:12: ..." */
+	/* for error messages like "name.lua:12: ..." */
 	snprintf(name, sizeof(name), "@%s", base ? base + 1 : script_path);
-	/* text only: malformed bytecode can crash the VM */
+	/* text only, malformed bytecode can crash the VM */
 	if (luaL_loadbufferx(L, text, info.size, name, "t") != LUA_OK) {
 		return lua_error(L);
 	}
 	return 1;
 }
 
-/*
- * protected: runs the script. If it defines frame(t, dt) and returns, frame
- * is called at the global fps (DEFAULT_FPS) and every frame is shown.
- */
+/* Runs the script, then calls its frame(t, dt) at the global fps if it has one */
 static int run_script(lua_State *L)
 {
 	lua_call(L, 0, 0);
@@ -608,12 +688,12 @@ static int run_script(lua_State *L)
 		publish();
 
 		last = now;
-		/* always yield a little, the script runs on idle time */
+		/* always yield a little */
 		wait_until(L, MAX(now + 1000 / fps, k_uptime_get() + 1));
 	}
 }
 
-/* a script that fails shows every other LED red */
+/* every other LED red */
 static void show_error(void)
 {
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
@@ -651,7 +731,7 @@ static void lua_thread_main(void *p1, void *p2, void *p3)
 
 		sys_heap_init(&heap, heap_mem, sizeof(heap_mem));
 		memset(canvas, 0, sizeof(canvas));
-		/* an error in input() left it set */
+		/* may still be set after an error in input() */
 		in_input = false;
 		started_at = k_uptime_get();
 		for (size_t i = 0; i < ARRAY_SIZE(last_change); i++) {
@@ -682,10 +762,14 @@ static void lua_thread_main(void *p1, void *p2, void *p3)
 				} else {
 					LOG_INF("%s finished", script_path);
 				}
-				/* finalizers run on close and must not be stopped half way */
+				/* finalizers must not be interrupted */
 				lua_sethook(L, NULL, 0, 0);
 			}
 			lua_close(L);
+		}
+		if (listening) {
+			listening = false;
+			accel_listen(false);
 		}
 
 		atomic_set(&running, 0);
@@ -693,10 +777,7 @@ static void lua_thread_main(void *p1, void *p2, void *p3)
 	}
 }
 
-/*
- * time(), which Lua uses for its default random seed, needs this. The badge
- * has no clock, so the time is the uptime.
- */
+/* Needed by Lua's time(). The badge has no clock, so this is the uptime. */
 int gettimeofday(struct timeval *tv, void *tz)
 {
 	ARG_UNUSED(tz);
@@ -738,14 +819,27 @@ int lua_anim_start(const char *path)
 	}
 
 	strcpy(script_path, path);
-	/* nothing the previous script drew is shown anymore */
 	k_spinlock_key_t key = k_spin_lock(&shown_lock);
 	shown_fresh = false;
 	last_error[0] = '\0';
 	k_spin_unlock(&shown_lock, key);
 	atomic_set(&stop_requested, 0);
-	/* presses meant for the previous script */
+	/* discard events for the previous script */
 	k_msgq_purge(&input_queue);
+	k_msgq_purge(&motion_queue);
+	/* tell the new script which side is up */
+	enum accel_side side;
+	bool moving;
+
+	if (accel_state(&side, &moving)) {
+		struct motion_event_msg start[] = {
+			{.event = ACCEL_ORIENTATION, .detail = side},
+			{.event = moving ? ACCEL_MOVING : ACCEL_STILL},
+		};
+		for (size_t i = 0; i < ARRAY_SIZE(start); i++) {
+			k_msgq_put(&motion_queue, &start[i], K_NO_WAIT);
+		}
+	}
 	k_sem_reset(&wake_sem);
 	k_sem_reset(&loaded_sem);
 	k_sem_reset(&idle_sem);

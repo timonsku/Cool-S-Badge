@@ -7,7 +7,14 @@ Always update the firmware to the latest release. The [web UI](https://timonsku.
 
 If you want to flash via other means like serial or SWD you can grab the latest release DFU zip and hex file on the [release page](https://github.com/timonsku/Cool-S-Badge/releases).
 
-The badge uses MCUboot for the bootloader. It has a Serial Recovery mode in case something goes horribly wrong which allows firmware download without the firmware running. Bluetooth updates are only working if the firmware is running normally as MCUboot does not have the Bluetooth stack compiled in.
+The badge uses MCUboot for the bootloader. On rev1 it has a Serial Recovery mode in case something goes horribly wrong which allows firmware download without the firmware running. Bluetooth updates are only working if the firmware is running normally as MCUboot does not have the Bluetooth stack compiled in.
+
+Rev2 has room for only one firmware image and a separate Bluetooth firmware loader next to it (MCUboot's firmware loader mode, the loader is in [cool-s-firmware/fw_loader](cool-s-firmware/fw_loader)). Updates go through the loader, the badge's "update mode": the badge restarts into it, it takes the new firmware and restarts into that. It also starts by itself when there is no working firmware.
+
+- It shows up as its own Bluetooth device, `LED_BLE_UPDATE`, with an address one above the badge's. The web UI asks to choose it once and finds it by itself from then on.
+- The LEDs breathe blue while it waits, faster while connected, fill up in blue along the chain with the upload, and turn green once it is complete.
+- Holding any face button for 3 seconds (the LEDs fill up in amber while you hold), or 5 minutes without a connection, restarts the badge into its firmware, if it has one. Neither works once an upload has begun: until the new firmware is complete, the badge stays in update mode, also while the connection is lost (the progress then breathes), so the upload can resume. Only taking the power away ends it then. An upload that gets no data for 2 minutes is given up, and the badge waits for a fresh one, which starts again from the beginning. The old firmware is partly overwritten by then, so the badge stays in update mode until new firmware is installed.
+- The loader can be updated as well: `*-rev2-loader.zip` (`dfu_fw_loader_installer.zip` from a build) is installed through the loader like firmware, puts the new loader in place and leaves the badge in it, so the firmware has to be installed again after it. The web UI does both by itself when a release has a newer loader.
 
 Web UI
 ----------------
@@ -66,9 +73,10 @@ Applies to firmware newer than v0.6.
 - An update has to be allowed on the badge. When it breathes yellow, press each of the four buttons twice within 30 seconds.
   If it breathes yellow and you did not start an update, don't press anything, it will time out by itself.
 - While the firmware comes in, the LEDs fill up in blue along the chain with its progress (firmware v0.11 and newer).
-- New firmware confirms itself after running properly for 30 seconds. If it crashes or hangs before that, the previous firmware comes back by itself. Switching the badge off during those 30 seconds also brings the previous one back.
-- In Device Manager use "Test and Confirm". "Confirm only" makes an update permanent before it has ever run.
-- USB recovery stays available: hold the top left button while the badge resets.
+- Rev1: new firmware confirms itself after running properly for 30 seconds. If it crashes or hangs before that, the previous firmware comes back by itself. Switching the badge off during those 30 seconds also brings the previous one back.
+- Rev1: in Device Manager use "Test and Confirm". "Confirm only" makes an update permanent before it has ever run.
+- Rev2: the button presses restart the badge into its firmware loader, which then takes the upload. The previous firmware is overwritten, so there is no going back by itself. If an update breaks off, the badge comes back to the loader until it gets complete firmware. In Device Manager, send a reset with the firmware loader boot mode (1), confirm on the badge, then connect to `LED_BLE_UPDATE` and upload.
+- USB recovery works without any firmware running. On rev1 hold the top left button while the badge resets, on rev2 hold the "Boot" button (B2) on the back and press B1 to power-cycle the badge, then keep holding B2 for a few seconds. A restart without a power cycle does not enter it. This works with USB plugged in, and it works even when both the firmware and the Bluetooth firmware loader are broken. It shows up as a USB serial port for SMP tools such as mcumgr. On rev2, image 0 or 1 there is the firmware and image 2 the loader.
 
 
 How to set colors
@@ -91,8 +99,11 @@ iOS: https://apps.apple.com/us/app/ipixel-color/id1562961996
 Turn On/Off
 ----------------
 Hold the top two buttons for a second, until the LEDs go dark, then let go to turn off.
-Press any button except the top left one to turn back on.
+Press any button except the top left one to turn back on. The rev2 badge works differently, see below.
 Firmware up to v0.6 used the bottom two buttons for this.
+
+On the rev2 badge (nRF54LM20A) turning off disconnects the battery through the PMIC's ship mode. Press B1 on the back, or plug in USB, to turn it back on.
+If the PMIC stays on, as it may while USB is plugged in, the badge falls back to the SoC's System OFF, which unplugging USB or any of the four front buttons ends.
 
 Buttons
 ----------------
@@ -102,8 +113,8 @@ Applies to firmware v0.10 and newer.
 - Top right / top left: buttons for the Lua script that is running, see `input()` in [docs/LUA.md](docs/LUA.md). Scripts that don't use them ignore them.
 - The badge starts with its one default file: the file `settings.cbor` names (`default_file`, a path such as `png/cat.png`). Without one, or when that file is gone, it starts with the first file it has, in the order above. Files in the root, like default.png from older firmware, are not shown any more. Renaming or deleting the file through the web UI keeps the setting pointing at it or clears it.
 - Hold the bottom two for 3 seconds: the file that is showing becomes the default. The LEDs flash white to confirm. "Make default" in the web UI's Media tab does the same.
-- Press the top two together and let go at once: the LEDs show the battery percentage for 3 seconds, all 30 LEDs from 95 % and fewer below, green from 60 %, yellow from 30 %, red below. All blue means USB power: the badge reads its battery from its supply voltage, so there is no reading while it is plugged in. Holding them for a second turns the badge off instead. From firmware v0.11, pressing the bottom two together twice, like a double click, shows the battery as well. The web UI shows the battery next to the badge's name.
-- Hold all four for 10 seconds: restart into USB recovery.
+- Press the top two together and let go at once: the LEDs show the battery percentage for 3 seconds, all 30 LEDs from 95 % and fewer below, green from 60 %, yellow from 30 %, red below. All blue means USB power: the rev1 badge reads its battery from its supply voltage, so there is no reading while it is plugged in. The rev2 badge has a fuel gauge and shows its charge on USB as well. Holding them for a second turns the badge off instead. From firmware v0.11, pressing the bottom two together twice, like a double click, shows the battery as well. The web UI shows the battery next to the badge's name.
+- Hold all four for 10 seconds: restart into USB recovery. On rev2 hold the "Boot" button on the back for 10 seconds instead, which restarts into the Bluetooth firmware loader.
 - Live drawings and pictures from the iPixel app are saved as png/ipixel.png, GIFs as gif/ipixel.gif, and become the default. Firmware up to v0.6 kept drawings in default.dat, the first start on newer firmware converts that file.
 - Updating from v0.9 or older: the default of the mode the badge started in becomes its default file, unless that was a file in the root.
 
@@ -111,9 +122,23 @@ Firmware v0.7 to v0.9: the top buttons step through the modes (picture, GIF, Lua
 
 Development
 -----------------
-Targets nRF Connect 3.1.1
+Targets nRF Connect SDK 3.4.3. One source tree builds for both badges, and the board target picks which.
+
+MCUboot comes from the `mcuboot` submodule, a fork of Nordic's sdk-mcuboot. Its `[cool-s]` commits on top of the NCS release let rev2 keep USB serial recovery next to the Bluetooth firmware loader. Fetch it with `git submodule update --init mcuboot` and add `-DEXTRA_ZEPHYR_MODULES=<path to mcuboot>` to every build, which replaces the SDK's MCUboot. A build without it stops with an error.
+
+| Badge | Board target | Build |
+| --- | --- | --- |
+| rev1, Pro Micro nRF52840 | `cool_s/nrf52840` | `west build -b cool_s/nrf52840 cool-s-firmware -- -DBOARD_ROOT=<path to cool-s-firmware> -DEXTRA_ZEPHYR_MODULES=<path to mcuboot>` |
+| rev2, nRF54LM20A + nPM1300 + LIS2DW12 | `cool_s_rev2/nrf54lm20a/cpuapp` | `west build -b cool_s_rev2/nrf54lm20a/cpuapp cool-s-firmware -- -DBOARD_ROOT=<path to cool-s-firmware> -DEXTRA_ZEPHYR_MODULES=<path to mcuboot>` |
+
+Each badge is a board of its own in `cool-s-firmware/boards/` (`cool_s` and `cool_s_rev2`) with all its hardware in the board's devicetree, so builds need no overlay files. A build set up with the older `DTC_OVERLAY_FILE=boards/cool-s.overlay` and `EXTRA_DTC_OVERLAY_FILE=app.overlay` needs those removed, the files are gone.
+The console, shell and mcumgr share one USB serial port (older firmware showed two, one of them unused).
+rev2-only hardware is behind Kconfig options that are on when the board's devicetree has the part: `CONFIG_BADGE_FUEL_GAUGE`, `CONFIG_BADGE_ACCEL` and `CONFIG_BADGE_PMIC_SHIP_MODE` (see `cool-s-firmware/Kconfig`).
+
+rev1 keeps the Partition Manager and `pm_static.yml`, the layout badges in the field have. rev2 has its layout in its devicetree, `boards/cool_s_rev2/cool_s_rev2_nrf54lm20a_cpuapp.dts`.
+The two need their own builds, and the web UI reads which badge is connected and only installs its own firmware.
 
 To build the firmware, fetch the Lua module first: `git submodule update --init --recursive`
 
-GitHub Actions builds the firmware for every commit. Each run's artifact holds `merged.hex` (SWD) and `dfu_application.zip` (Bluetooth/web UI update).
-To release, bump `VERSION_MAJOR`/`VERSION_MINOR` in `cool-s-firmware/VERSION`, then publish a GitHub release tagged with that version, e.g. `v0.7`. The build attaches `cool-s-firmware-v0.7-dfu.zip` and `-merged.hex` to it and the web UI then offers it. A tag that does not match the version fails the build.
+GitHub Actions builds the firmware for both badges for every commit. Each run's artifacts hold `merged.hex` (SWD) and `dfu_application.zip` (Bluetooth/web UI update), `cool-s-firmware-*` for rev1 and `cool-s-rev2-firmware-*` for rev2.
+To release, bump `VERSION_MAJOR`/`VERSION_MINOR` in `cool-s-firmware/VERSION`, then publish a GitHub release tagged with that version, e.g. `v0.7`. The build attaches `cool-s-firmware-v0.7-dfu.zip` and `-merged.hex` (rev1), `-rev2.zip` and `-rev2-merged.hex` (rev2) to it and the web UI then offers each badge its own. A tag that does not match the version fails the build.

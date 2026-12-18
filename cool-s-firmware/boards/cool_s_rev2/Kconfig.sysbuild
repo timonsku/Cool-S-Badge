@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# MCUboot in firmware loader mode. The application has a single slot and is
+# updated by a separate Bluetooth firmware loader in slot1_partition.
+
+choice MCUBOOT_MODE
+	default MCUBOOT_MODE_FIRMWARE_UPDATER
+endchoice
+
+config MCUBOOT_MODE_FIRMWARE_UPDATER_BOOT_MODE_ENTRANCE
+	default y
+
+choice FIRMWARE_LOADER
+	default FIRMWARE_LOADER_IMAGE_COOL_S
+endchoice
+
+# Also build the update package for the firmware loader
+config FIRMWARE_LOADER_UPDATE
+	default y

@@ -1,8 +1,4 @@
-/*
- * Battery estimate, see battery.h. The Pro Micro clones the badge uses have
- * no divider on the battery, so the SAADC reads VDDH / 5 (the devicetree's
- * zephyr,user io-channels), on the system work queue.
- */
+/* Battery estimate from the supply voltage (rev1) */
 
 #include <errno.h>
 
@@ -22,13 +18,11 @@
 LOG_MODULE_REGISTER(battery);
 
 #define BATTERY_INTERVAL K_SECONDS(30)
-/* VDDH is read through the SAADC's internal divide by 5 */
+/* VDDH is measured through an internal divider */
 #define VDDH_SCALE 5
 /*
- * Samples per reading, spread over SAMPLES * SAMPLE_INTERVAL_US so a radio
- * burst or an LED update hits only a few of them. The highest and lowest
- * quarter are left out of the average. Each sample is already 4 conversions
- * averaged by the SAADC itself, see the devicetree.
+ * Spread out, so short load peaks only affect a few samples. The highest and
+ * lowest quarter are discarded.
  */
 #define SAMPLES 32
 #define SAMPLE_INTERVAL_US 500
@@ -37,10 +31,8 @@ LOG_MODULE_REGISTER(battery);
 static const struct adc_dt_spec vddh = ADC_DT_SPEC_GET_BY_IDX(DT_PATH(zephyr_user), 0);
 
 /*
- * Battery voltage under load for each percent, from a discharge of the badge's
- * cell running rainbow.lua at 30 % brightness (2026-11-24, ~8.0 h, built with
- * CONFIG_BATTERY_LOG). The current is about constant, so percent is the share
- * of that run time left. 0 % is where the badge browned out.
+ * Battery voltage for each percent, from a discharge at 30 % brightness. See
+ * CONFIG_BATTERY_LOG and tools/curve_from_log.py.
  */
 static const uint16_t curve_mv[101] = {
 	2790, 2990, 3104, 3188, 3252, 3304, 3345, 3378, 3398, 3411,  /* 0 % */
@@ -63,7 +55,6 @@ static bool calibrated;
 static void measure(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(measure_work, measure);
 
-/* the highest percent whose voltage mv has reached */
 static uint8_t percent_from_mv(uint16_t mv)
 {
 	uint8_t percent = 0;
@@ -76,7 +67,7 @@ static uint8_t percent_from_mv(uint16_t mv)
 
 static int read_mv(int32_t *mv)
 {
-	/* on the stack: the work queue and the battery button may both read at once */
+	/* on the stack, as this can be called from two threads at once */
 	int16_t raw[SAMPLES];
 	struct adc_sequence_options options = {
 		.interval_us = SAMPLE_INTERVAL_US,
@@ -85,16 +76,12 @@ static int read_mv(int32_t *mv)
 	struct adc_sequence sequence = {
 		.buffer = raw,
 		.buffer_size = sizeof(raw[0]),
-		/* the SAADC's offset drifts with temperature; once per start is enough here */
 		.calibrate = true,
 	};
 	int rc;
 
 	adc_sequence_init_dt(&vddh, &sequence);
-	/*
-	 * Calibration on its own: it takes longer than SAMPLE_INTERVAL_US, and a
-	 * sample that overruns the interval fails a timed sequence.
-	 */
+	/* calibration takes longer than the sample interval, so do it separately */
 	if (!calibrated) {
 		rc = adc_read_dt(&vddh, &sequence);
 		if (rc) {
@@ -107,12 +94,12 @@ static int read_mv(int32_t *mv)
 	sequence.options = &options;
 	sequence.buffer_size = sizeof(raw);
 	rc = adc_read_dt(&vddh, &sequence);
-	/* -EBUSY: a sample started late, a radio interrupt say. They were all taken. */
+	/* -EBUSY only means that a sample was late */
 	if (rc && rc != -EBUSY) {
 		return rc;
 	}
 
-	/* insertion sort: 32 values, and they are nearly in order already */
+	/* insertion sort */
 	for (int i = 1; i < SAMPLES; i++) {
 		int16_t value = raw[i];
 		int j = i;
@@ -133,12 +120,7 @@ static int read_mv(int32_t *mv)
 }
 
 #ifdef CONFIG_BATTERY_LOG
-/*
- * For profiling the battery: every reading off USB, as "seconds since boot,
- * mV, unloaded" lines after a "# boot" line, appended to BATTERY_LOG_PATH.
- * Each one is written through, so the log ends at the last reading before the
- * battery gave out.
- */
+/* Logs "seconds since boot, mV, unloaded" for profiling the battery */
 #define BATTERY_LOG_PATH MEDIA_ROOT "/battery.log"
 
 static void log_reading(int32_t mv, bool unloaded)
@@ -177,13 +159,10 @@ void battery_update(bool unloaded)
 
 	k_spinlock_key_t key = k_spin_lock(&lock);
 	if (usb) {
-		/* the battery charges, and reads higher than it is for a while after */
+		/* the voltage reads too high while charging and shortly after */
 		state.valid = false;
 	} else if (rc == 0) {
-		/*
-		 * An average, so a burst of bright LEDs does not swing it. A reading
-		 * without the LEDs is the better one, and replaces it.
-		 */
+		/* average out load peaks, but prefer readings without the LEDs */
 		mv = state.valid && !unloaded ? (3 * state.mv + mv) / 4 : mv;
 		state.mv = CLAMP(mv, 0, UINT16_MAX);
 		state.percent = percent_from_mv(state.mv);

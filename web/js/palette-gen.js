@@ -1,5 +1,4 @@
-// Random palettes of colours that go together, built from a colour-wheel harmony around a random hue.
-// Tuned for LEDs: strong colours, no dark or washed-out ones, which look grey or muddy on the badge.
+// Random palettes of matching colours, tuned for LEDs
 
 import { toRgb } from './color-picker.js';
 
@@ -27,7 +26,7 @@ export function randomPalette(count) {
   const colors = [];
   for (let i = 0; i < count; i++) {
     const offset = scheme.hues[i % scheme.hues.length];
-    // the second time round a hue, a paler or deeper shade of it
+    // vary colours when a hue repeats
     const round = Math.floor(i / scheme.hues.length);
     let best = null;
     let bestDistance = -1;

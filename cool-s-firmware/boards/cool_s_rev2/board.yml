@@ -1,0 +1,6 @@
+board:
+  name: cool_s_rev2
+  full_name: Cool S Badge rev2
+  vendor: Diodes Delight
+  socs:
+  - name: nrf54lm20a

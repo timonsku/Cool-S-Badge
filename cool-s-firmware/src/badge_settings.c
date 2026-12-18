@@ -1,16 +1,10 @@
 /*
- * Settings storage, see badge_settings.h. The file is a CBOR map:
+ * Settings storage. The file is a CBOR map:
+ *   {"brightness": 0..100, "name": tstr, "default_file": tstr, "accel": bstr}
+ * Unknown keys are skipped and missing ones keep their default.
  *
- *   {"brightness": 0..100, "name": tstr, "default_file": tstr}
- *
- * default_file is a path below the root, "" or left out for the first file
- * the badge has. Up to v0.9 the file had "boot" (the mode the badge started
- * in) and "default_png", "default_gif", "default_lua" (each mode's file, ""
- * for default.png and so on in the root). Without default_file, the default
- * of the mode it started in becomes the default file.
- *
- * Keys it does not know are skipped and missing ones keep their default, so
- * older and newer firmware can read each other's file.
+ * Up to v0.9 the file had "boot" (start mode) and "default_png", "default_gif",
+ * "default_lua" instead of default_file. These are converted when loading.
  */
 
 #include <errno.h>
@@ -31,13 +25,13 @@ LOG_MODULE_REGISTER(badge_settings);
 
 #define DEFAULT_BRIGHTNESS 30
 #define SAVE_DELAY K_SECONDS(5)
-/* all keys and the longest values fit with room to spare */
+/* large enough for all keys at their longest */
 #define FILE_MAX 320
 
 BUILD_ASSERT(sizeof(MEDIA_ROOT "/") - 1 + BADGE_PATH_MAX < MEDIA_PATH_MAX,
 	     "a default file's full path has to fit MEDIA_PATH_MAX");
 
-/* the modes up to v0.9, in their "boot" order */
+/* modes up to v0.9, in their "boot" order */
 static const char *const legacy_dirs[] = {"png", "gif", "lua"};
 
 static struct badge_settings settings = {
@@ -92,12 +86,16 @@ static void save(struct k_work *work)
 	badge_settings_get(&s);
 
 	ZCBOR_STATE_E(zse, 1, buf, sizeof(buf), 1);
-	bool ok = zcbor_map_start_encode(zse, 3) &&
+	bool ok = zcbor_map_start_encode(zse, 4) &&
 		  zcbor_tstr_put_lit(zse, "brightness") && zcbor_uint32_put(zse, s.brightness) &&
 		  zcbor_tstr_put_lit(zse, "name") && zcbor_tstr_put_term(zse, s.name, sizeof(s.name)) &&
 		  zcbor_tstr_put_lit(zse, "default_file") &&
 		  zcbor_tstr_put_term(zse, s.default_file, sizeof(s.default_file)) &&
-		  zcbor_map_end_encode(zse, 3);
+#ifdef CONFIG_BADGE_ACCEL
+		  zcbor_tstr_put_lit(zse, "accel") &&
+		  zcbor_bstr_encode_ptr(zse, (const char *)s.accel, sizeof(s.accel)) &&
+#endif
+		  zcbor_map_end_encode(zse, 4);
 	if (!ok) {
 		LOG_ERR("Could not encode the settings");
 		return;
@@ -139,6 +137,7 @@ static int load_cbor(void)
 	struct zcbor_string file = { 0 };
 	struct zcbor_string boot = { 0 };
 	struct zcbor_string legacy[ARRAY_SIZE(legacy_dirs)] = { 0 };
+	struct zcbor_string accel = { 0 };
 	size_t decoded;
 
 	if (len < 0) {
@@ -155,12 +154,12 @@ static int load_cbor(void)
 		ZCBOR_MAP_DECODE_KEY_DECODER("default_png", zcbor_tstr_decode, &legacy[0]),
 		ZCBOR_MAP_DECODE_KEY_DECODER("default_gif", zcbor_tstr_decode, &legacy[1]),
 		ZCBOR_MAP_DECODE_KEY_DECODER("default_lua", zcbor_tstr_decode, &legacy[2]),
+		ZCBOR_MAP_DECODE_KEY_DECODER("accel", zcbor_bstr_decode, &accel),
 	};
 	if (zcbor_map_decode_bulk(zsd, fields, ARRAY_SIZE(fields), &decoded)) {
 		return -EINVAL;
 	}
 
-	/* a value that is out of range keeps its default */
 	if (brightness <= 100) {
 		settings.brightness = brightness;
 	}
@@ -168,7 +167,7 @@ static int load_cbor(void)
 		copy_string(settings.name, sizeof(settings.name), name.value, name.len);
 	}
 	if (!file.value) {
-		/* written by v0.9 or older: what it started with, unless that was a root file */
+		/* convert settings from v0.9 or older */
 		for (size_t i = 0; i < ARRAY_SIZE(legacy_dirs); i++) {
 			if (boot.len == strlen(legacy_dirs[i]) &&
 			    memcmp(boot.value, legacy_dirs[i], boot.len) == 0) {
@@ -182,12 +181,85 @@ static int load_cbor(void)
 	if (file.value && badge_path_valid(file.value, file.len)) {
 		copy_string(settings.default_file, sizeof(settings.default_file), file.value, file.len);
 	}
+	/* newer firmware may have saved more settings */
+	accel.len = MIN(accel.len, ACCEL_PARAMS);
+	if (accel.value && badge_accel_valid(accel.value, accel.len)) {
+		memcpy(settings.accel, accel.value, accel.len);
+	}
 	return 0;
 }
 
+#ifdef CONFIG_BADGE_ACCEL
+
+bool badge_accel_valid(const uint8_t *values, size_t len)
+{
+	if (len > ACCEL_PARAMS) {
+		return false;
+	}
+	for (size_t i = 0; i < len; i++) {
+		if (values[i] < accel_param_ranges[i].min || values[i] > accel_param_ranges[i].max) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void accel_defaults(uint8_t *values)
+{
+	for (size_t i = 0; i < ACCEL_PARAMS; i++) {
+		values[i] = accel_param_ranges[i].def;
+	}
+}
+
+int badge_settings_set_accel(const uint8_t *values, size_t len)
+{
+	uint8_t now[ACCEL_PARAMS];
+
+	if (!badge_accel_valid(values, len)) {
+		return -EINVAL;
+	}
+	k_mutex_lock(&settings_lock, K_FOREVER);
+	if (len == 0) {
+		accel_defaults(settings.accel);
+	} else {
+		memcpy(settings.accel, values, len);
+	}
+	memcpy(now, settings.accel, sizeof(now));
+	k_mutex_unlock(&settings_lock);
+	changed();
+	accel_configure(now);
+	return 0;
+}
+
+#else
+
+bool badge_accel_valid(const uint8_t *values, size_t len)
+{
+	ARG_UNUSED(values);
+	return len == 0;
+}
+
+static void accel_defaults(uint8_t *values)
+{
+	ARG_UNUSED(values);
+}
+
+int badge_settings_set_accel(const uint8_t *values, size_t len)
+{
+	ARG_UNUSED(values);
+	ARG_UNUSED(len);
+	return -ENOTSUP;
+}
+
+#endif
+
 void badge_settings_load(void)
 {
-	if (load_cbor() == 0) {
+	accel_defaults(settings.accel);
+	int rc = load_cbor();
+
+	accel_configure(settings.accel);
+	if (rc == 0) {
 		LOG_INF("Settings loaded");
 	} else {
 		LOG_WRN("No settings, using the defaults");
@@ -280,12 +352,12 @@ void badge_settings_path_moved(const char *from, const char *to)
 	bool any = false;
 
 	k_mutex_lock(&settings_lock, K_FOREVER);
-	/* the file itself, or one in the folder */
+	/* the file itself or one inside the folder */
 	if (path[0] && !strncmp(path, from, from_len) && (!path[from_len] || path[from_len] == '/')) {
 		char moved[BADGE_PATH_MAX + 1];
 		int n = to ? snprintf(moved, sizeof(moved), "%s%s", to, &path[from_len]) : 0;
 		if (!to || n >= (int)sizeof(moved)) {
-			/* gone, or too long a path now: the first file again */
+			/* deleted or the new path is too long */
 			path[0] = '\0';
 		} else {
 			strcpy(path, moved);

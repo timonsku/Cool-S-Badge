@@ -1,5 +1,5 @@
-# Turns the first run in battery.log into a 101-entry curve_mv table, percent = share of
-# the run time left (constant load, so charge is proportional to time).
+# Converts the first run in battery.log into the curve_mv table of battery.c.
+# Assumes a constant load, so percent is the share of the run time left.
 import sys
 rows = []
 for line in open(sys.argv[1]):
@@ -10,7 +10,7 @@ for line in open(sys.argv[1]):
     if not unloaded: rows.append((t, mv))
 t0, t1 = rows[0][0], rows[-1][0]
 ts = [r[0] for r in rows]
-# moving average over +-4 readings (5 mV steps), edges kept as measured
+# moving average over +-4 readings
 k = 4
 mvs = [sum(r[1] for r in rows[max(0, i - k):i + k + 1]) / len(rows[max(0, i - k):i + k + 1]) for i in range(len(rows))]
 def at(t):

@@ -16,7 +16,6 @@
 #include <soc.h>
 #include <stdlib.h>
 #include <math.h>
-#include <zephyr/usb/usb_device.h>
 #include <zephyr/drivers/regulator.h>
 #include <zephyr/retention/bootmode.h>
 #include <zephyr/sys/reboot.h>
@@ -64,14 +63,10 @@
 #include <zephyr/dfu/mcuboot.h>
 
 gd_GIF *gif;
-/* the GIF plays from the preview buffer, not from a file */
+/* playing from the preview buffer instead of a file */
 static bool gif_is_preview;
-/* the file the GIF plays from */
 static char gif_path[MEDIA_PATH_MAX];
-/*
- * Held by the main loop while it uses gif, and by display_files_lock() while
- * another thread deletes or renames files: the GIF streams from its file.
- */
+/* GIFs stream from their file, so it must not be deleted or renamed while this is held */
 K_MUTEX_DEFINE(gif_lock);
 static bool gif_released;
 
@@ -82,23 +77,29 @@ int64_t gif_next_frame_at;
 #define STORAGE_PARTITION_LABEL	storage_partition
 #define STORAGE_PARTITION_ID	FIXED_PARTITION_ID(STORAGE_PARTITION_LABEL)
 
-/* Define an example stats group; approximates seconds since boot. */
+/* seconds since boot */
 STATS_SECT_START(smp_svr_stats)
 STATS_SECT_ENTRY(ticks)
 STATS_SECT_ENTRY(version_major)
 STATS_SECT_ENTRY(version_minor)
 STATS_SECT_ENTRY(upload_approval)
+STATS_SECT_ENTRY(board_rev)
+#ifdef CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER
+STATS_SECT_ENTRY(fw_loader)
+#endif
 STATS_SECT_END;
 
-/* Assign a name to the `ticks` stat. */
 STATS_NAME_START(smp_svr_stats)
 STATS_NAME(smp_svr_stats, ticks)
 STATS_NAME(smp_svr_stats, version_major)
 STATS_NAME(smp_svr_stats, version_minor)
 STATS_NAME(smp_svr_stats, upload_approval)
+STATS_NAME(smp_svr_stats, board_rev)
+#ifdef CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER
+STATS_NAME(smp_svr_stats, fw_loader)
+#endif
 STATS_NAME_END(smp_svr_stats);
 
-/* Define an instance of the stats group. */
 STATS_SECT_DECL(smp_svr_stats) smp_svr_stats;
 
 
@@ -116,7 +117,7 @@ static struct fs_mount_t littlefs_mnt = {
 static struct k_sem sync;
 
 #define NAME_PREFIX_LEN (sizeof(BADGE_NAME_PREFIX) - 1)
-/* what is advertised, and LED_BLE_COOL plus the end of the address unless the user named the badge */
+/* LED_BLE_COOL plus the end of the address, unless the user named the badge */
 static char device_name[NAME_PREFIX_LEN + BADGE_NAME_MAX + 1];
 static char default_name[sizeof(device_name)];
 
@@ -130,9 +131,8 @@ const struct device *led_en = DEVICE_DT_GET(DT_NODELABEL(led_pwr));
 static struct led_rgb pixels_raw[STRIP_NUM_PIXELS];
 static struct led_rgb pixels[STRIP_NUM_PIXELS];
 
-// display state machine: entering a display mode goes through a LOADING_*
-// state, where the main loop loads the corresponding file and then
-// transitions into the display state
+// display modes are entered through a LOADING_* state, in which the main loop
+// loads the file
 enum display_state {
 	DISPLAY_LOADING_STATIC,
 	DISPLAY_STATIC,
@@ -142,7 +142,7 @@ enum display_state {
 	DISPLAY_LUA,
 };
 
-/* the kinds of files the badge shows, in the order the bottom buttons step through them */
+/* in the order the bottom buttons step through them */
 enum media_kind {
 	MEDIA_PNG,
 	MEDIA_GIF,
@@ -159,10 +159,9 @@ static const struct {
 	[MEDIA_LUA] = {"lua", DISPLAY_LOADING_LUA},
 };
 
-/* where pictures and GIFs from the iPixel app go, below the root; they become the default */
+/* files received from the iPixel app */
 #define IPIXEL_PNG "png/ipixel.png"
 #define IPIXEL_GIF "gif/ipixel.gif"
-/* set from the Bluetooth and input threads, handled in the main loop */
 static volatile enum display_state display_state = DISPLAY_LOADING_STATIC;
 static bool storage_ok;
 static volatile bool bluetooth_ok;
@@ -197,13 +196,11 @@ LOG_MODULE_REGISTER(app);
 #define USER_BUTTON             DK_BTN1_MSK
 
 /*
- * Buttons, as the input thread sees them. Bottom right and bottom left step
- * forwards and backwards through all files: the pictures, then the GIFs,
- * then the Lua scripts. They act on release, and not at all if the press was
- * part of a combination, answered the upload prompt or was held to change the
- * brightness (check_brightness_hold()). Both pressed together twice show the
- * battery (check_battery_double_click()). The top two are the
- * Lua script's, see lua_anim_input(), apart from their combinations.
+ * Button functions
+ *
+ * Bottom right / left: next / previous file, or brightness while held.
+ * Both twice: show the battery.
+ * Top: used by the Lua script.
  */
 enum {
 	BUTTON_TOP_RIGHT = 0,
@@ -213,11 +210,11 @@ enum {
 	BUTTON_COUNT = 4,
 };
 static volatile bool button_held[BUTTON_COUNT];
-// a release without a press seen, like a button held through boot, does nothing
+// the current press was already used for something else
 static bool button_spent[BUTTON_COUNT] = {true, true, true, true};
 static volatile int64_t button_down_at[BUTTON_COUNT];
 
-/* requests from the input and Bluetooth threads, handled by the main loop */
+/* handled by the main loop */
 enum {
 	REQUEST_RUN_SCRIPT = BIT(7),
 	REQUEST_NEXT = BIT(1),
@@ -227,25 +224,22 @@ enum {
 	REQUEST_PREVIEW_END = BIT(5),
 	REQUEST_RENDER = BIT(8),
 	REQUEST_SHOW_BATTERY = BIT(9),
-	/* show the default file again, or the first one there is */
 	REQUEST_RELOAD = BIT(10),
 };
 static atomic_t requests;
 
-/* the file showing: the n-th in the folder of the current kind, 0 for none */
+/* index of the current file within its folder, 0 for none */
 static volatile int selected;
 
 #define SET_DEFAULT_HOLD_MS 3000
-/* both bottom buttons pressed again within this shows the battery */
 #define DOUBLE_CLICK_MS 600
-/* a bottom button held alone this long changes the brightness instead of the file */
 #define BRIGHTNESS_HOLD_MS 500
 #define BRIGHTNESS_STEP_MS 100
 #define POWER_OFF_HOLD_MS 1000
 #define BATTERY_SHOW_MS 3000
-/* for the battery voltage to recover once the LEDs are off, before it is read */
+/* lets the battery voltage recover with the LEDs off */
 #define BATTERY_SETTLE_MS 100
-/* while the LEDs show the battery, nothing else is drawn; 0 when they do not */
+/* uptime until which the battery is shown, 0 if it is not */
 static volatile int64_t battery_shown_until;
 static bool                   notify_enabled;
 static struct k_work adv_work;
@@ -264,7 +258,6 @@ static struct k_work adv_work;
 #define BT_UUID_IPIXEL_NOTIFY    BT_UUID_DECLARE_16(0xfa03)
 
 
-/* the name's length is set by apply_name() */
 static struct bt_data ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
 	BT_DATA(BT_DATA_NAME_COMPLETE, device_name, 0),
@@ -286,14 +279,35 @@ int recovery_timeout = 0;
 int shutdown_timeout = 0;
 
 /*
- * Any button but the top left one (button0, MCUboot's) wakes the badge. Waking
- * is a reset, and the top left button held during a reset starts USB recovery.
+ * The button that starts MCUboot's recovery when held during a reset, top left
+ * on rev1 and BOOT on the back on rev2
  */
+#ifdef CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER
+#define RECOVERY_NAME "the Bluetooth firmware loader"
+#else
+#define RECOVERY_NAME "MCUboot serial recovery"
+#endif
+#define RECOVERY_IS_FACE_BUTTON DT_SAME_NODE(DT_ALIAS(mcuboot_button0), DT_NODELABEL(button0))
+
+/*
+ * Wakes the badge from System OFF. The recovery button is left out, as waking
+ * is a reset and would start the recovery.
+ */
+#define WAKEUP_BUTTON(label)                                                                       \
+	IF_ENABLED(DT_NODE_HAS_PROP(DT_GPIO_CTLR(DT_NODELABEL(label), gpios), gpiote_instance),    \
+		   (GPIO_DT_SPEC_GET(DT_NODELABEL(label), gpios),))
 static const struct gpio_dt_spec wakeup_buttons[] = {
-	GPIO_DT_SPEC_GET(DT_NODELABEL(button1), gpios),
-	GPIO_DT_SPEC_GET(DT_NODELABEL(button2), gpios),
-	GPIO_DT_SPEC_GET(DT_NODELABEL(button3), gpios),
+#if !RECOVERY_IS_FACE_BUTTON
+	WAKEUP_BUTTON(button0)
+#endif
+	WAKEUP_BUTTON(button1)
+	WAKEUP_BUTTON(button2)
+	WAKEUP_BUTTON(button3)
 };
+
+#ifdef CONFIG_BADGE_PMIC_SHIP_MODE
+static const struct device *const pmic_regulators = DEVICE_DT_GET_ONE(nordic_npm1300_regulator);
+#endif
 
 #define GAMMA_VAL 2.0
 // #define DEVICE_TYPE 0x85 // 64x20
@@ -378,13 +392,13 @@ static ssize_t iPixel_write(struct bt_conn *conn,
 {
 	// LOG_INF("LED attribute write, handle: %u, conn: %p", attr->handle, (void *)conn);
 
-	LOG_INF("\nNew packet of length: %u", len);
+	LOG_DBG("\nNew packet of length: %u", len);
 	
 	if(len < 70){
-		LOG_HEXDUMP_INF(buf, len, "data:");
+		LOG_HEXDUMP_DBG(buf, len, "data:");
 	}
-	LOG_INF("Offset: %u", offset);
-	LOG_INF("Flags: %u", flags);
+	LOG_DBG("Offset: %u", offset);
+	LOG_DBG("Flags: %u", flags);
 
 	if(len >= 4){
 		if(((uint8_t *)buf)[3] == 0x80) {
@@ -453,15 +467,13 @@ void imageCommand(const void *buf, uint16_t len)
 				if(data[4] == 0x01){
 					LOG_INF("Live draw start packet received");
 					clear_display();
-					// live drawing renders directly, no file load needed
 					selected = 0;
 					display_state_set(DISPLAY_STATIC);
 				} else if(data[4] == 0x00){
 					LOG_INF("Live draw stop packet received");
-					// respond with ack by sending packet back
+					// acknowledge by sending the packet back
 					data[3] = 0x01;
 					bt_gatt_notify(NULL, &led_svc.attrs[5], data, len);
-					// saved by the main loop, which also loads the default files
 					selected = 0;
 					atomic_or(&requests, REQUEST_SAVE_DRAWING);
 				}
@@ -471,7 +483,6 @@ void imageCommand(const void *buf, uint16_t len)
 			break;
 		case 0x0a:
 			LOG_INF("Live draw pixel data packet received");
-			// live drawing renders directly, no file load needed
 			display_state_set(DISPLAY_STATIC);
 			if(len > 10){
 				LOG_ERR("Invalid live draw pixel data packet length: %u", len);
@@ -493,18 +504,18 @@ void imageCommand(const void *buf, uint16_t len)
 		}
 	}else{
 		LOG_INF("Bitmap data packet received, length: %u", len);
-		/* 15 byte header plus the file signature. Shorter would wrap len - 15. */
+		/* header plus file signature */
 		if(len < 15 + 4){
 			LOG_WRN("Bitmap data packet too short");
 			return;
 		}
 		struct image_header img_header;
 		memcpy(&img_header, &data[0], sizeof(img_header));
-		LOG_INF("Image length: %u, data type: %#04x, option: %#02x", img_header.length, img_header.data_type, img_header.option);
+		LOG_DBG("Image length: %u, data type: %#04x, option: %#02x", img_header.length, img_header.data_type, img_header.option);
 
 		// GIF
 		if(img_header.data_type == 0x03 && data[15] == 0x47 && data[16] == 0x49 && data[17] == 0x46){
-			LOG_INF("GIF header detected");
+			LOG_DBG("GIF header detected");
 			// acknowledge receipt
 			unsigned char bytes[] = {0x5, 0x0, 0x8, 0x80, 0x1};
 			bt_gatt_notify(NULL, &led_svc.attrs[5], &bytes, sizeof(bytes));
@@ -513,20 +524,19 @@ void imageCommand(const void *buf, uint16_t len)
 
 			// LOG_HEXDUMP_DBG(data,len,"Raw GIF packet");
 			if (save_gif_to_file(MEDIA_ROOT "/" IPIXEL_GIF, &data[15], len - 15) == 0) {
-				// the app expects its GIF to be the default from now on
+				// the app expects its GIF to become the default
 				badge_settings_set_default(IPIXEL_GIF, sizeof(IPIXEL_GIF) - 1);
-				// only the main loop may open or close the decoder it is playing from
+				// only the main loop may use the decoder
 				atomic_or(&requests, REQUEST_RELOAD);
 			}
 		}
 		
 		// PNG
 		if(data[15] == 0x89 && data[16] == 0x50 && data[17] == 0x4e && data[18] == 0x47){
-			LOG_INF("PNG header detected");
+			LOG_DBG("PNG header detected");
 			if (png_to_pixels(&data[15], len - 15, pixels_raw, STRIP_NUM_PIXELS) == 0) {
 				render();
 				display_state_set(DISPLAY_STATIC);
-				// kept as sent, the badge decodes it again at boot
 				if (save_ipixel_png(&data[15], len - 15) == 0) {
 					atomic_or(&requests, REQUEST_RELOAD);
 				}
@@ -575,21 +585,21 @@ struct led_rgb set_brightness(struct led_rgb color, float brightness) {
 }
 
 void render(){
-	// nothing may paint over, or imitate, the upload prompt
+	// nothing may draw over the upload prompt
 	if(update_approval_waiting()){
 		return;
 	}
-	// drawn again once the battery gauge is gone
+	// redrawn after the battery is no longer shown
 	if(battery_shown_until){
 		return;
 	}
-	// check if if all black and turn off power if so
+	// turn off the LED power if all are black
 	for(int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		if(pixels_raw[i].r != 0 || pixels_raw[i].g != 0 || pixels_raw[i].b != 0) {
 			goto draw;
 		}
 	}
-	LOG_INF("All pixels black, turning off power to LED strip");
+	LOG_DBG("All pixels black, turning off power to LED strip");
 	regulator_disable(led_en);
 	return;
 
@@ -609,12 +619,11 @@ void render(){
 	}
 }
 
-// on the main loop, which is the one that renders
 void display_brightness_changed(void) {
 	atomic_or(&requests, REQUEST_RENDER);
 }
 
-// used from the next time the badge advertises, which is after a disconnect
+// takes effect the next time the badge advertises
 static void apply_name(void) {
 	struct badge_settings s;
 	badge_settings_get(&s);
@@ -625,7 +634,7 @@ static void apply_name(void) {
 	}
 	ad[1].data_len = strlen(device_name);
 	bt_set_name(device_name);
-	// only succeeds while advertising
+	// fails if not advertising, which is fine
 	(void)bt_le_adv_update_data(ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 	LOG_INF("Device name: %s", device_name);
 }
@@ -642,7 +651,7 @@ void bluetooth_default_name(char *out, size_t len) {
 
 
 
-// keeps the GIF that is playing if the new one does not open
+// keeps the current GIF if the new one does not open
 int process_gif(const char *path) {
 	LOG_INF("Opening GIF %s", path);
 	k_mutex_lock(&gif_lock, K_FOREVER);
@@ -662,7 +671,7 @@ int process_gif(const char *path) {
 	return 0;
 }
 
-// a path at or below the folder or file dir
+// whether path is dir or inside of it
 static bool path_within(const char *path, const char *dir) {
 	size_t len = strlen(dir);
 	return strncmp(path, dir, len) == 0 && (path[len] == '\0' || path[len] == '/');
@@ -695,7 +704,7 @@ void display_preview_end(void) {
 	atomic_or(&requests, REQUEST_PREVIEW_END);
 }
 
-/* the file in the lua folder to run, for REQUEST_RUN_SCRIPT */
+/* for REQUEST_RUN_SCRIPT */
 static atomic_t script_requested;
 
 int display_run_script(const char *name) {
@@ -712,7 +721,6 @@ int display_run_script(const char *name) {
 	return -ENOENT;
 }
 
-// plays the GIF in the preview buffer, see preview.h
 static void play_preview(void) {
 	size_t len;
 	const uint8_t *data = preview_data(&len);
@@ -735,7 +743,6 @@ static void play_preview(void) {
 	display_state = DISPLAY_GIF;
 }
 
-// the last frame stays up; the buttons go back to the files
 static void end_preview(void) {
 	if (gif_is_preview && display_state == DISPLAY_GIF) {
 		display_state = DISPLAY_STATIC;
@@ -747,22 +754,20 @@ static void play_gif_frame(void) {
 	if(!gif || display_state != DISPLAY_GIF || k_uptime_get() < gif_next_frame_at){
 		return;
 	}
-	// a new preview is being written over this one
+	// the buffer is being overwritten
 	if(gif_is_preview && preview_receiving()){
 		return;
 	}
 	ret = gd_get_frame(gif);
 	if (ret == -1){return;}
 	if (ret == 0){
-		// reached the GIF end: loop back to the first frame
+		// loop
 		gd_rewind(gif);
 		ret = gd_get_frame(gif);
 		if (ret <= 0){return;}
 	}
 	gd_render_frame(gif, gif_frame);
-	// only the first row of the frame is displayed on the LED strip;
-	// for GIFs with a global color table, pixels matching the background
-	// color are blanked (bgindex is meaningless without a GCT)
+	// only the first row is displayed, with the background colour blanked
 	uint8_t *bgcolor = gif->gct.size ? &gif->gct.colors[gif->bgindex * 3] : NULL;
 	for (int j = 0; j < gif->width && j < STRIP_NUM_PIXELS; j++) {
 		uint8_t *px = &gif_frame[j * 3];
@@ -777,8 +782,7 @@ static void play_gif_frame(void) {
 		}
 	}
 	render();
-	// GIF delay is in centiseconds. Don't sleep through it: it can be 11 minutes,
-	// and the main loop also runs the buttons and the upload prompt.
+	// delays can be minutes long, so do not sleep through them
 	gif_next_frame_at = k_uptime_get() + gif->gce.delay * 10;
 }
 
@@ -815,10 +819,7 @@ static void show_file(enum media_kind kind, int index) {
 	display_state_set(media_kinds[kind].loading);
 }
 
-/*
- * The default file the settings name, or else the first file there is, in
- * the order of the bottom buttons. Only files in the media folders count.
- */
+/* shows the default file, or the first one if there is none */
 static void show_start(void) {
 	char set[BADGE_PATH_MAX + 1];
 	char path[MEDIA_PATH_MAX];
@@ -863,7 +864,7 @@ static int show_static(const char *path) {
 	return rc;
 }
 
-/* A file that does not load leaves what was showing: a GIF keeps playing, a script shows its error. */
+/* if a file fails to load the current one stays */
 void display_state_process() {
 	char path[MEDIA_PATH_MAX];
 	enum media_kind kind = current_kind();
@@ -871,7 +872,7 @@ void display_state_process() {
 
 	switch (display_state) {
 	case DISPLAY_LOADING_STATIC:
-		// change state first, so that a request arriving while loading is not lost
+		// change the state first, so a request arriving while loading is not lost
 		display_state = DISPLAY_STATIC;
 		rc = media_path(media_kinds[kind].dir, selected, path, sizeof(path));
 		if (rc == 0) {
@@ -879,7 +880,6 @@ void display_state_process() {
 		}
 		break;
 	case DISPLAY_LOADING_GIF:
-		// until it plays: another thread may be about to delete the file
 		k_mutex_lock(&gif_lock, K_FOREVER);
 		display_state = DISPLAY_GIF;
 		rc = media_path(media_kinds[kind].dir, selected, path, sizeof(path));
@@ -907,7 +907,7 @@ void display_state_process() {
 	}
 }
 
-// the next or previous file: the pictures, then the GIFs, then the scripts, round and round
+// steps through all files, wrapping around
 static void step_file(int delta) {
 	enum media_kind kind = current_kind();
 	int counts[MEDIA_KINDS];
@@ -917,7 +917,7 @@ static void step_file(int delta) {
 		counts[k] = MAX(media_count(media_kinds[k].dir), 0);
 		total += counts[k];
 	}
-	// files may have been removed since; 0 is before the first
+	// files may have been removed since
 	int index = CLAMP(selected, 0, counts[kind]);
 	if (total == 0 || (total == 1 && index > 0)) {
 		LOG_INF("Nothing else to show");
@@ -943,7 +943,6 @@ static void set_selection_as_default(void) {
 	if (selected < 1 || media_path(media_kinds[current_kind()].dir, selected, path, sizeof(path)) != 0) {
 		return;
 	}
-	// the settings name it, the file stays where it is
 	const char *relative = &path[sizeof(MEDIA_ROOT "/") - 1];
 	int rc = badge_settings_set_default(relative, strlen(relative));
 	if (rc != 0) {
@@ -1003,7 +1002,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 static void le_param_updated(struct bt_conn *conn, uint16_t interval, uint16_t latency, uint16_t timeout)
 {
-	LOG_INF("Connection parameters: interval %u.%02u ms, latency %u, timeout %u ms",
+	LOG_DBG("Connection parameters: interval %u.%02u ms, latency %u, timeout %u ms",
 		interval * 5 / 4, (interval * 125) % 100, latency, timeout * 10);
 }
 
@@ -1016,8 +1015,7 @@ static struct bt_gatt_cb gatt_callbacks = {
 	.att_mtu_updated = att_mtu_updated,
 };
 
-// Shows that SMP requests reach the badge. Only the OS group, which every tool starts with,
-// so file and image uploads do not flood the log.
+// Logs incoming SMP requests, except for uploads
 static enum mgmt_cb_return on_smp_command(uint32_t event, enum mgmt_cb_return prev_status,
 					  int32_t *rc, uint16_t *group, bool *abort_more,
 					  void *data, size_t data_size)
@@ -1064,8 +1062,8 @@ static int button_index(uint16_t code)
 	}
 }
 
-// Both top buttons pressed, then let go before they would turn the badge off.
-// Called before button_held changes.
+// Both top buttons pressed and released before they turn the badge off.
+// Call before button_held changes.
 static void check_battery_combo(int index, bool pressed, bool consumed)
 {
 	static int64_t since;
@@ -1075,7 +1073,6 @@ static void check_battery_combo(int index, bool pressed, bool consumed)
 	if (consumed) {
 		since = 0;
 	} else if (pressed) {
-		// a bottom button as well makes it another combination
 		bool alone = !button_held[BUTTON_BOTTOM_RIGHT] && !button_held[BUTTON_BOTTOM_LEFT];
 		since = top && alone && button_held[other] ? k_uptime_get() : 0;
 	} else if (since && top) {
@@ -1086,7 +1083,7 @@ static void check_battery_combo(int index, bool pressed, bool consumed)
 	}
 }
 
-// Both bottom buttons pressed together twice in quick succession, like a double click.
+// Both bottom buttons double-clicked together
 static void check_battery_double_click(int index, bool pressed, bool consumed)
 {
 	static int64_t first;
@@ -1101,7 +1098,6 @@ static void check_battery_double_click(int index, bool pressed, bool consumed)
 	    button_held[BUTTON_TOP_RIGHT] || button_held[BUTTON_TOP_LEFT]) {
 		return;
 	}
-	// the second of the two went down: one click of the pair
 	int64_t now = k_uptime_get();
 	if (first && now - first < DOUBLE_CLICK_MS) {
 		atomic_or(&requests, REQUEST_SHOW_BATTERY);
@@ -1118,7 +1114,7 @@ static void input_event_callback(struct input_event *evt, void *user_data)
 		LOG_WRN("Unknown button event code: %u", evt->code);
 		goto sync;
 	}
-	// presses that answer the upload prompt must not also act on the display
+	// presses for the upload prompt have no other effect
 	bool consumed = update_approval_button(index, evt->value);
 	check_battery_combo(index, evt->value, consumed);
 	check_battery_double_click(index, evt->value, consumed);
@@ -1126,14 +1122,13 @@ static void input_event_callback(struct input_event *evt, void *user_data)
 		button_down_at[index] = k_uptime_get();
 	}
 	LOG_INF("Button %d %s", index, evt->value ? "pressed" : "released");
-	// the script sees every press and release of the top buttons, as they happen
 	if (!consumed && (index == BUTTON_TOP_LEFT || index == BUTTON_TOP_RIGHT)) {
 		lua_anim_input(index == BUTTON_TOP_LEFT ? LUA_BUTTON_LEFT : LUA_BUTTON_RIGHT, evt->value);
 	}
 
 	if (evt->value) {
 		button_spent[index] = consumed;
-		// a combination is not also a single press
+		// part of a combination, so do not act on the single press
 		for (int i = 0; i < BUTTON_COUNT; i++) {
 			if (i != index && button_held[i]) {
 				button_spent[i] = true;
@@ -1164,7 +1159,23 @@ sync:
 	}
 }
 
-INPUT_CALLBACK_DEFINE(NULL, input_event_callback, NULL);
+// face buttons only
+INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_PARENT(DT_NODELABEL(button0))), input_event_callback, NULL);
+
+#if !RECOVERY_IS_FACE_BUTTON
+// rev2's BOOT button
+static volatile bool recovery_button_held;
+
+static void recovery_button_callback(struct input_event *evt, void *user_data)
+{
+	if (evt->type == INPUT_EV_KEY &&
+	    evt->code == DT_PROP(DT_ALIAS(mcuboot_button0), zephyr_code)) {
+		recovery_button_held = evt->value;
+	}
+}
+INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_PARENT(DT_ALIAS(mcuboot_button0))),
+		      recovery_button_callback, NULL);
+#endif
 
 
 void display_debug()
@@ -1198,8 +1209,7 @@ void display_upload_prompt()
 	}
 }
 
-// How much of a firmware upload arrived, LEDs along the chain lit blue, the next one pulsing.
-// Fixed levels like the prompt, as the brightness can be zero.
+// Upload progress in blue. Fixed brightness, as the setting can be zero.
 static void display_upload_progress(uint32_t permille)
 {
 	const uint32_t period_ms = 1000;
@@ -1227,23 +1237,25 @@ static void display_upload_progress(uint32_t permille)
 	}
 }
 
-// LEDs along the chain for the charge, green from 60 %, yellow from 30 %, red below.
-// All blue on USB power, where there is no reading. Fixed level, as the brightness can be zero.
+// Battery charge in green, yellow or red, blue if unknown.
+// Fixed brightness, as the setting can be zero.
 static void display_battery(void)
 {
 	struct battery_state battery;
 	struct led_rgb color = {.r = 0, .g = 0, .b = 64};
 	int lit = STRIP_NUM_PIXELS;
 
-	// measured with the LEDs off, as their current pulls the voltage down
-	if(regulator_is_enabled(led_en)) {
-		regulator_disable(led_en);
+	// the LED current would lower the measured voltage
+	if (battery_wants_unloaded()) {
+		if(regulator_is_enabled(led_en)) {
+			regulator_disable(led_en);
+		}
+		k_sleep(K_MSEC(BATTERY_SETTLE_MS));
 	}
-	k_sleep(K_MSEC(BATTERY_SETTLE_MS));
 	battery_update(true);
 	battery_get(&battery);
-	if (!battery.usb && battery.valid) {
-		// a full chain from 95 %, as a charged battery soon reads a little below 100 %
+	if (battery.valid) {
+		// a charged battery soon reads a little below 100 %
 		lit = battery.percent >= 95 ? STRIP_NUM_PIXELS :
 		      MAX(1, DIV_ROUND_UP(battery.percent * (STRIP_NUM_PIXELS - 1), 95));
 		if (battery.percent >= 60) {
@@ -1253,7 +1265,8 @@ static void display_battery(void)
 		} else {
 			color = (struct led_rgb){.r = 96, .g = 0, .b = 0};
 		}
-		LOG_INF("Battery %u mV, %u%%", battery.mv, battery.percent);
+		LOG_INF("Battery %u mV, %u%%%s", battery.mv, battery.percent,
+			battery.charging ? ", charging" : "");
 	} else {
 		LOG_INF("On USB power, no battery reading");
 	}
@@ -1271,7 +1284,6 @@ static void display_battery(void)
 
 void display_flash_white()
 {
-	// confirms a button action
 	if(!regulator_is_enabled(led_en)) {
 		regulator_enable(led_en);
 		k_sleep(K_USEC(500));
@@ -1302,7 +1314,7 @@ void display_warn()
 void check_for_recovery_mode()
 {
 	if(recovery_timeout != 0 && k_uptime_get() > recovery_timeout) {
-		LOG_INF("Rebooting into MCUboot serial recovery mode now...");
+		LOG_INF("Rebooting into " RECOVERY_NAME " now...");
 		recovery_timeout = 0;
 		lua_anim_stop();
 		badge_settings_flush();
@@ -1310,25 +1322,34 @@ void check_for_recovery_mode()
 		if (rc < 0) {
 			LOG_ERR("Error unmounting littlefs [%d]", rc);
 		}
+#ifdef CONFIG_RETENTION_BOOT_MODE
+		// in case the button is released before MCUboot checks it
+		(void)bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
+#endif
 		k_yield();
 		sys_reboot(SYS_REBOOT_WARM);
 	}
-	if(button_held[BUTTON_TOP_RIGHT] && button_held[BUTTON_TOP_LEFT] &&
-	   button_held[BUTTON_BOTTOM_RIGHT] && button_held[BUTTON_BOTTOM_LEFT]){
+#if RECOVERY_IS_FACE_BUTTON
+	bool held = button_held[BUTTON_TOP_RIGHT] && button_held[BUTTON_TOP_LEFT] &&
+		    button_held[BUTTON_BOTTOM_RIGHT] && button_held[BUTTON_BOTTOM_LEFT];
+#else
+	bool held = recovery_button_held;
+#endif
+	if(held){
 		if(recovery_timeout == 0){
 			recovery_timeout = k_uptime_get() + 10000;
 		}
 		display_warn();
-		LOG_INF("All buttons pressed, entering MCUboot serial recovery in %d seconds...", (int)((recovery_timeout - k_uptime_get()) / 1000));
+		LOG_INF("Recovery button held, entering " RECOVERY_NAME " in %d seconds...", (int)((recovery_timeout - k_uptime_get()) / 1000));
 	}else{
 		if(recovery_timeout != 0){
-			LOG_INF("Button combo released, cancelling MCUboot serial recovery.");
+			LOG_INF("Button combo released, cancelling " RECOVERY_NAME ".");
 		}
 		recovery_timeout = 0;
 	}
 }
 
-// makes the folder for a file below MEDIA_ROOT if it is not there yet
+// creates the parent folder if needed
 static void make_folder(const char *path)
 {
 	char folder[MEDIA_PATH_MAX];
@@ -1341,7 +1362,7 @@ static void make_folder(const char *path)
 	}
 }
 
-// a picture from the iPixel app, or a drawing in it, as a PNG file; it becomes the default
+// saves an image from the iPixel app and makes it the default
 static int save_ipixel_png(const void *png, size_t len)
 {
 	make_folder(MEDIA_ROOT "/" IPIXEL_PNG);
@@ -1355,7 +1376,7 @@ static int save_ipixel_png(const void *png, size_t len)
 int save_gif_to_file(const char *filename, const uint8_t* gif_data, size_t gif_size)
 {
 	make_folder(filename);
-	// it may be the GIF that is playing
+	// the file may be playing
 	display_files_lock(filename);
 	int rc = file_write_replace(filename, MEDIA_ROOT "/.ipixel.tmp", gif_data, gif_size);
 	display_files_unlock();
@@ -1384,10 +1405,19 @@ static void power_off_now(void)
 		LOG_ERR("Error unmounting littlefs [%d]", rc);
 	}
 	k_yield();
+#ifdef CONFIG_BADGE_PMIC_SHIP_MODE
+	// disconnects the battery until B1 is pressed or USB is plugged in
+	rc = regulator_parent_ship_mode(pmic_regulators);
+	if (rc == 0) {
+		k_sleep(K_MSEC(500));
+	}
+	// still running, e.g. on USB
+	LOG_WRN("Ship mode did not turn the badge off (%d), System OFF instead", rc);
+#endif
 	sys_poweroff();
 }
 
-// hold the top two buttons, then let go
+// hold the top two buttons
 void check_power_off(){
 	static int64_t hold_until;
 	bool combo = button_held[BUTTON_TOP_RIGHT] && button_held[BUTTON_TOP_LEFT] &&
@@ -1403,7 +1433,7 @@ void check_power_off(){
 	if (k_uptime_get() < hold_until) {
 		return;
 	}
-	// dark at once, off once released: a held button would wake the badge right away
+	// a button that is still held would wake the badge right away
 	LOG_INF("Turning off once the buttons are released");
 	regulator_disable(led_en);
 	while (button_held[BUTTON_TOP_RIGHT] || button_held[BUTTON_TOP_LEFT]) {
@@ -1413,10 +1443,7 @@ void check_power_off(){
 	power_off_now();
 }
 
-// hold the bottom two buttons to make the file that is showing the default
-// Bottom right held alone brightens, bottom left dims, in steps that grow with the
-// brightness so the dark end is as slow to the eye as the bright one. Saved like a
-// change from the app. The file does not change when it is let go.
+// Hold bottom right to brighten, bottom left to dim. Steps grow with the brightness.
 void check_brightness_hold(){
 	static int64_t next_step;
 	int held = -1;
@@ -1426,7 +1453,6 @@ void check_brightness_hold(){
 		held = button_held[BUTTON_BOTTOM_RIGHT] ? BUTTON_BOTTOM_RIGHT : BUTTON_BOTTOM_LEFT;
 	}
 	int64_t now = k_uptime_get();
-	// part of a combination or the upload prompt, or not held long enough yet
 	if (held < 0 || update_approval_waiting() ||
 	    (button_spent[held] && !next_step) || now - button_down_at[held] < BRIGHTNESS_HOLD_MS) {
 		next_step = 0;
@@ -1440,7 +1466,7 @@ void check_brightness_hold(){
 
 	int brightness = badge_settings_brightness();
 	int step = MAX(1, brightness / 12);
-	// not quite dark, which would look like the badge is off
+	// zero would look like the badge is off
 	brightness = held == BUTTON_BOTTOM_RIGHT ? MIN(100, brightness + step) : MAX(1, brightness - step);
 	badge_settings_set_brightness(brightness);
 }
@@ -1466,7 +1492,7 @@ void check_set_default(){
 	}
 }
 
-// firmware up to v0.6 kept the static picture as raw pixels in default.dat
+// up to v0.6 the static picture was stored as raw pixels
 static void migrate_legacy_default(void)
 {
 	struct fs_dirent info;
@@ -1527,11 +1553,10 @@ static void handle_requests(void)
 		}
 	}
 	if (r & REQUEST_RELOAD) {
-		// the file that was showing changed or went away, or there is a new default
 		show_start();
 	}
 	if (r & REQUEST_RUN_SCRIPT) {
-		// started again even if it already runs: the web UI uploaded a new version
+		// restart even if already running, the file may have changed
 		selected = atomic_get(&script_requested);
 		display_state_set(DISPLAY_LOADING_LUA);
 	}
@@ -1557,7 +1582,7 @@ int main(void)
 		LOG_ERR("Error initializing stats system [%d]", rc);
 	}
 
-	// a blank partition is formatted by the mount
+	// formats a blank partition
 	storage_format_if_requested(STORAGE_PARTITION_ID);
 	rc = fs_mount(&littlefs_mnt);
 	if (rc < 0) {
@@ -1574,7 +1599,6 @@ int main(void)
 		update_trial_failed();
 		return 0;
 	}
-	// at power on and on waking, the badge shows its default file
 	show_start();
 
 	err = bt_enable(NULL);
@@ -1584,7 +1608,6 @@ int main(void)
 		return 0;
 	}
 	bt_gatt_cb_register(&gatt_callbacks);
-	// not needed to start, so a failure is only logged
 	battery_init();
 	mgmt_callback_register(&smp_command_callback);
 
@@ -1601,15 +1624,20 @@ int main(void)
 	bt_id_get(&addr, &count);
 	bt_addr_le_to_str(&addr, addr_s, sizeof(addr_s));
 	LOG_INF("Bluetooth Address: %s", addr_s);
-	// the last four bytes of the address
 	snprintk(default_name, sizeof(default_name), BADGE_NAME_PREFIX "COOL%.2s%.2s%.2s%.2s",
 		 &addr_s[6], &addr_s[9], &addr_s[12], &addr_s[15]);
 	apply_name();
 
 	STATS_SET(smp_svr_stats, version_major, APP_VERSION_MAJOR);
 	STATS_SET(smp_svr_stats, version_minor, APP_VERSION_MINOR);
-	// tells update tools that uploads wait for button presses
+	// for update tools, uploads need button presses
 	STATS_SET(smp_svr_stats, upload_approval, 1);
+	// for update tools, 1 nRF52840, 2 nRF54LM20A
+	STATS_SET(smp_svr_stats, board_rev, IS_ENABLED(CONFIG_SOC_NRF54LM20A) ? 2 : 1);
+#ifdef CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER
+	// for update tools, updates go through the firmware loader
+	STATS_SET(smp_svr_stats, fw_loader, 1);
+#endif
 
 
 	k_work_init(&adv_work, adv_work_handler);
@@ -1627,7 +1655,7 @@ int main(void)
 			display_upload_prompt();
 			k_sleep(K_MSEC(20));
 		}else if(update_approval_progress(&upload_permille)) {
-			// the picture or script pauses until the upload ends or stalls
+			// pause during an upload
 			prompting = true;
 			display_upload_progress(upload_permille);
 			k_sleep(K_MSEC(40));
@@ -1643,7 +1671,6 @@ int main(void)
 			}
 			display_state_process();
 			if(current_kind() != MEDIA_LUA) {
-				// left Lua mode, through a button, an upload, live drawing or a preview
 				lua_anim_stop();
 			}
 			if(display_state == DISPLAY_GIF) {

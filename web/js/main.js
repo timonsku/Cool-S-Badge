@@ -15,7 +15,7 @@ async function loadMedia() {
   try {
     await refreshMedia();
   } catch (error) {
-    // a broken file system must not block a firmware update
+    // still allow a firmware update
     notify(`Could not read the media storage: ${error.message}`, 'error');
   }
 }
@@ -26,7 +26,7 @@ const showCode = setupCode();
 const showSettings = setupSettings();
 setupBattery();
 const showConsole = setupConsole();
-// after an update the badge restarts, and comes back with the new firmware's features
+// reconnected after an update
 setupUpdate(async () => {
   await loadMedia();
   await loadSettings();
@@ -36,7 +36,7 @@ setupUpdate(async () => {
 const selectMainTab = setupTabs($('#main-tabs'), (tab) => {
   $('#main-tabs-menu').value = tab.id;
   if (tab.id === 'tab-media') updateMedia();
-  // the editor polls the badge in the background, once the previews have stopped
+  // start polling once the previews have stopped
   else {
     app.stopBackground().then(() => {
       if (tab.id === 'tab-code') showCode();
@@ -49,8 +49,7 @@ const selectMainTab = setupTabs($('#main-tabs'), (tab) => {
   updateOffline();
   updateRemote();
 });
-// A menu instead of the tabs when they do not fit side by side. The tabs keep their
-// place in the layout, hidden, so their width still tells when they fit again.
+// Replaces the tabs with a menu if they do not fit. They stay in the layout to keep measuring them.
 function setupTabsMenu(tablist, menu) {
   for (const tab of tablist.querySelectorAll('[role="tab"]')) {
     menu.append(el('option', { value: tab.id, textContent: tab.textContent }));
@@ -73,7 +72,7 @@ $('#go-firmware').addEventListener('click', () => {
   $('#tab-firmware').focus();
 });
 
-// set once Connect is pressed, which the reconnect after a reload then leaves alone
+// Connect was pressed, so do not reconnect automatically
 let chosen = false;
 
 async function connect() {
@@ -81,9 +80,9 @@ async function connect() {
   try {
     await app.smp.choose();
   } catch (error) {
-    // NotFoundError is also what closing the device picker gives
+    // also thrown when closing the device picker
     if (error?.name === 'NotFoundError') return;
-    // Bluefy on iOS can reject with a plain value instead of an Error
+    // Bluefy can reject with a plain value
     const reason = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
     notify(`Could not open the Bluetooth device picker: ${reason ?? 'no reason given'}`, 'error');
     return;
@@ -91,7 +90,7 @@ async function connect() {
   await open();
 }
 
-// The badge connected before the reload, without the device picker. Quiet when it is not in range.
+// Reconnects after a page reload, silent if the badge is not in range.
 let looking = false;
 
 async function reconnectRemembered() {
@@ -100,7 +99,7 @@ async function reconnectRemembered() {
   const device = await app.smp.remembered();
   looking = false;
   app.changed();
-  // Connect was pressed meanwhile
+  // connected manually meanwhile
   if (!device || chosen || app.ready || app.busy) return;
   app.smp.use(device);
   await open();
@@ -115,12 +114,19 @@ async function open() {
       resetSettings();
       await app.smp.connect();
       await loadFirmwareState();
-      await loadMedia();
-      await loadSettings();
-      await connectConsole();
+      // the firmware loader only supports updates
+      if (!app.inLoader) {
+        await loadMedia();
+        await loadSettings();
+        await connectConsole();
+      }
       if (!app.smp.connected) return;
       app.ready = true;
       app.smp.remember(true);
+      if (app.inLoader) {
+        selectMainTab($('#tab-firmware'));
+        notify('The badge is in update mode and waits for firmware. Install it on the Firmware Update tab.');
+      }
       await checkUpdateResult();
     } catch (error) {
       app.smp.disconnect();
@@ -136,7 +142,7 @@ const onConnectClick = () => {
     stopWaiting();
   } else if (app.ready) {
     disconnecting = true;
-    // disconnected on purpose: the next reload stays disconnected
+    // do not reconnect after a reload
     app.smp.remember(false);
     app.smp.disconnect();
     disconnecting = false;
@@ -146,7 +152,6 @@ const onConnectClick = () => {
 };
 for (const button of document.querySelectorAll('.connect-button')) button.addEventListener('click', onConnectClick);
 
-// the bar appears once the header's controls are out of sight
 const topbar = $('#topbar');
 new IntersectionObserver(([entry]) => {
   const shown = !entry.isIntersecting && entry.boundingClientRect.top < 0;
@@ -179,9 +184,7 @@ app.addEventListener('change', () => {
   updateOffline();
 });
 
-// The banner over the tabs while no badge is connected. Not during a firmware update, which
-// shows its own progress while the badge restarts. The Draw and Code tabs also work without
-// a badge, drawing and writing to download, so there it can be put aside until the next reload.
+// The banner shown while no badge is connected. It can be dismissed on tabs that also work without one.
 const OFFLINE_OPTIONAL = new Set(['tab-draw', 'tab-code']);
 const putAside = new Set();
 const currentTab = () => $('#main-tabs [aria-selected="true"]')?.id;
@@ -209,7 +212,7 @@ $('#offline-dismiss').addEventListener('click', () => {
 window.addEventListener('beforeunload', (event) => {
   if (app.busy) event.preventDefault();
 });
-// a file dropped next to a drop zone would otherwise replace the page
+// prevent files dropped beside a drop zone from replacing the page
 for (const type of ['dragover', 'drop']) {
   window.addEventListener(type, (event) => event.preventDefault());
 }
@@ -219,8 +222,7 @@ const BLUEFY_URL = 'https://apps.apple.com/app/bluefy-web-ble-browser/id14928220
 const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 const macOrIPad = !iOS && /Macintosh/.test(navigator.userAgent);
 
-// Every browser on iOS uses Safaris engine, which has no Web Bluetooth. Bluefy adds it, so
-// an iOS browser that has it is Bluefy or one like it, and needs no hint.
+// Suggests Bluefy on iOS, as Safari has no Web Bluetooth.
 function suggestBluefy(maybeMac) {
   const copy = el('button', { type: 'button', className: 'link', textContent: 'copy the address of this page' });
   copy.addEventListener('click', async () => {
@@ -265,7 +267,7 @@ app.changed();
 checkBrowser();
 reconnectRemembered();
 
-// Installable as an app, which then also works offline, see sw.js.
+// Makes the page installable and work offline.
 async function registerWorker() {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
   try {

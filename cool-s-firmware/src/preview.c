@@ -6,11 +6,7 @@
 
 #include "preview.h"
 
-/*
- * Static, so a preview can never run the heap out. The main loop may still be
- * decoding an older preview from here while a new one arrives: it skips frames
- * while receiving is set, and the decoder never reads past the buffer.
- */
+/* Static, so it cannot exhaust the heap */
 static uint8_t buffer[PREVIEW_MAX];
 static size_t size;
 static size_t received;

@@ -13,8 +13,20 @@
 #include <unistd.h>
 #endif
 
+#if defined(__ZEPHYR__) && !defined(CONFIG_POSIX_API)
+/* Zephyr's unistd.h does not declare these without CONFIG_POSIX_API */
+ssize_t read(int file, void *buffer, size_t count);
+off_t lseek(int file, off_t offset, int whence);
+int close(int file);
+#endif
+
+/* may already be defined by Zephyr */
+#ifndef MIN
 #define MIN(A, B) ((A) < (B) ? (A) : (B))
+#endif
+#ifndef MAX
 #define MAX(A, B) ((A) > (B) ? (A) : (B))
+#endif
 
 typedef struct Entry {
     uint16_t length;
@@ -28,15 +40,13 @@ typedef struct Table {
     Entry *entries;
 } Table;
 
-/* Files come from anyone in radio range. What cannot be read reads as zero,
- * which ends every parsing loop: zero is a block terminator and no valid tag. */
+/* Failed reads return zeros, which safely ends every parsing loop */
 static void
 read_full(gd_GIF *gif, void *buf, int len)
 {
     int n;
 
     if (gif->mem) {
-        /* past the end reads as zero, like a short file */
         n = gif->mem_pos < (off_t) gif->mem_len ? MIN(len, (int) (gif->mem_len - gif->mem_pos)) : 0;
         if (n > 0) memcpy(buf, &gif->mem[gif->mem_pos], n);
         gif->mem_pos += len;
@@ -480,7 +490,7 @@ read_image(gd_GIF *gif)
     gif->fy = read_num(gif);
     
     if (gif->fx >= gif->width || gif->fy >= gif->height) {
-        /* dispose() uses the rectangle of the last frame, even a rejected one */
+        /* clear the rectangle for dispose() */
         gif->fx = gif->fy = gif->fw = gif->fh = 0;
         return -1;
     }

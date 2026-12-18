@@ -23,8 +23,8 @@ static bool is_media(const struct fs_dirent *entry)
 }
 
 /*
- * index <= 0 counts the files, otherwise copies the index-th path into out.
- * With find, returns the index of the file of that name instead.
+ * Copies the index-th path into out, or counts the files if index is 0.
+ * With find, returns the index of that file instead.
  */
 static int media_walk(const char *dir, int index, char *out, size_t len, const char *find)
 {
@@ -38,7 +38,7 @@ static int media_walk(const char *dir, int index, char *out, size_t len, const c
 	fs_dir_t_init(&d);
 	rc = fs_opendir(&d, path);
 	if (rc < 0) {
-		/* the folder only exists after the first upload */
+		/* the folder is created by the first upload */
 		return rc == -ENOENT ? (index > 0 ? -ENOENT : 0) : rc;
 	}
 	for (;;) {
@@ -130,7 +130,7 @@ int png_to_pixels(const uint8_t *png, size_t len, struct led_rgb *out, size_t n)
 	unsigned char *image = NULL;
 	LodePNGState state;
 
-	/* the header alone, so a huge image is refused before anything is allocated */
+	/* check the size before allocating anything */
 	lodepng_state_init(&state);
 	unsigned int error = lodepng_inspect(&width, &height, &state, png, len);
 	lodepng_state_cleanup(&state);
@@ -197,10 +197,7 @@ int png_file_to_pixels(const char *path, struct led_rgb *out, size_t n)
 	return rc;
 }
 
-/*
- * lodepng is built without its 8 KB of CRC tables (LODEPNG_NO_COMPILE_CRC),
- * so it uses this one, which is also what the PNG writer below uses.
- */
+/* Replaces lodepng's CRC to save 8 KB of tables */
 unsigned lodepng_crc32(const unsigned char *data, size_t length)
 {
 	static const uint32_t table[16] = {
@@ -227,17 +224,14 @@ static uint8_t *put_be32(uint8_t *p, uint32_t v)
 	return p + 4;
 }
 
-/* type and data are already in place after the length, the CRC follows them */
+/* adds the length and CRC */
 static uint8_t *finish_chunk(uint8_t *chunk, uint32_t len)
 {
 	put_be32(chunk, len);
 	return put_be32(chunk + 8 + len, lodepng_crc32(chunk + 4, len + 4));
 }
 
-/*
- * An n x 1 RGB PNG, written by hand so that lodepng's encoder can be left
- * out of the image: one scanline without filter, in one stored deflate block.
- */
+/* A minimal PNG writer, so that lodepng's encoder is not needed */
 int pixels_to_png_file(const struct led_rgb *pixels, size_t n, const char *path, const char *tmp)
 {
 	static const uint8_t signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
@@ -249,7 +243,7 @@ int pixels_to_png_file(const struct led_rgb *pixels, size_t n, const char *path,
 	uint32_t b = 0;
 	int rc;
 
-	/* a single stored block holds at most 65535 bytes */
+	/* limit of a stored deflate block */
 	if (n == 0 || row > 0xffff) {
 		return -EINVAL;
 	}
@@ -306,14 +300,13 @@ int pixels_to_png_file(const struct led_rgb *pixels, size_t n, const char *path,
 	return rc;
 }
 
-/* GPREGRET2: GPREGRET (index 0) is where reboot types usually go */
+/* GPREGRET is used for reboot types */
 #define FORMAT_REGISTER 1
 #define FORMAT_MAGIC 0xF5
 
 static void format_reboot(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	/* littlefs survives a reset at any point, and is erased next anyway */
 	sys_reboot(SYS_REBOOT_WARM);
 }
 
@@ -323,7 +316,7 @@ void storage_format_request(void)
 {
 	LOG_WRN("Erasing the storage after a restart");
 	nrf_power_gpregret_set(NRF_POWER, FORMAT_REGISTER, FORMAT_MAGIC);
-	/* time for the SMP response to go out */
+	/* lets the SMP response go out first */
 	k_work_schedule(&format_work, K_MSEC(500));
 }
 
@@ -334,7 +327,7 @@ void storage_format_if_requested(uint8_t partition_id)
 	if (nrf_power_gpregret_get(NRF_POWER, FORMAT_REGISTER) != FORMAT_MAGIC) {
 		return;
 	}
-	/* first, so an erase that fails cannot loop */
+	/* clear first, so a failing erase cannot loop */
 	nrf_power_gpregret_set(NRF_POWER, FORMAT_REGISTER, 0);
 
 	int rc = flash_area_open(partition_id, &fa);

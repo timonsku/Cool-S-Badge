@@ -1,7 +1,6 @@
 -- A snake winds along the S and eats the apples in its way, growing with each one.
 -- The top right button makes it faster, the top left one slower. Needs firmware v0.10+.
 
--- Shared between input() and frame(): input() changes it, frame() moves the snake by it.
 speed = 6            -- LEDs per second
 local SLOWEST, FASTEST = 1, 40
 local START_LENGTH, LONGEST = 3, 20

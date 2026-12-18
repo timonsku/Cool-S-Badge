@@ -1,4 +1,4 @@
-// A colour picker of our own: the browsers' built-in one is a short list of fixed colours on some devices.
+// Custom colour picker, as some browsers' built-in one only has a few fixed colours.
 
 import { $ } from './dom.js';
 
@@ -89,11 +89,11 @@ function setup() {
     const digits = match[1].length === 3 ? [...match[1]].map((c) => c + c).join('') : match[1];
     const hue = state.h;
     state = toHsv(parseInt(digits, 16));
-    // grey has no hue of its own, keep the slider where it was
+    // grey has no hue, so keep the slider where it was
     if (!state.s) state.h = hue;
     show(true);
   });
-  // Enter would submit with the form's first button
+  // prevent submitting the form
   $('#color-hex').addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
@@ -103,8 +103,7 @@ function setup() {
 
 let ready = false;
 
-// Resolves with the chosen colour, 'delete' when the slot is to be removed, or null. `input` sees every change
-// as it happens, and the initial colour again when the dialog is cancelled.
+// Resolves with the chosen colour, 'delete' or null if cancelled. `input` is called for every change.
 export function pickColor(initial, title, { removable = false, input = null } = {}) {
   if (!ready) {
     setup();
@@ -121,7 +120,7 @@ export function pickColor(initial, title, { removable = false, input = null } = 
   dialog.returnValue = '';
   dialog.showModal();
   $('#color-area').focus();
-  // The buttons answer at once. The close event alone can come late, after a next showModal().
+  // Do not wait for the close event, it can arrive late.
   return new Promise((resolve) => {
     const form = dialog.querySelector('form');
     const settle = (value) => {
@@ -133,7 +132,7 @@ export function pickColor(initial, title, { removable = false, input = null } = 
       else resolve(value === 'delete' ? 'delete' : null);
     };
     const onSubmit = (event) => settle(event.submitter?.value);
-    // Escape; a late close from the previous opening finds the dialog open again
+    // ignore a late close event from the previous dialog
     const onClose = () => {
       if (!dialog.open) settle(dialog.returnValue);
     };

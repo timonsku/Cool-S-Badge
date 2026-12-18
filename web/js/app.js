@@ -10,9 +10,15 @@ class App extends EventTarget {
   ready = false;
   busy = false;
   version = null;
-  // set while a disconnect is expected, such as the restart that erases the storage
+  // set while a disconnect is expected
   restarting = false;
   needsPresses = false;
+  // 'nrf52840' (rev1) or 'nrf54lm20a' (rev2)
+  soc = null;
+  // firmware is installed through the Bluetooth firmware loader (rev2)
+  fwLoader = false;
+  // connected to the firmware loader
+  inLoader = false;
   images = [];
 
   #job = null;
@@ -29,7 +35,7 @@ class App extends EventTarget {
     this.dispatchEvent(new Event('change'));
   }
 
-  // Background work (previews) steps aside for anything the user starts.
+  // Background work (previews) is stopped for anything the user starts.
   async run(task) {
     if (this.busy) return;
     this.busy = true;
@@ -57,7 +63,7 @@ class App extends EventTarget {
       })
       .finally(() => {
         this.#job = null;
-        // it may have been asked to start again while it was still stopping
+        // may have been restarted while still stopping
         if (controller.signal.aborted) this.changed();
       });
   }

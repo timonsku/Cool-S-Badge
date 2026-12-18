@@ -1,0 +1,19 @@
+identifier: cool_s_rev2/nrf54lm20a/cpuapp
+name: Cool S Badge rev2
+type: mcu
+arch: arm
+ram: 511
+flash: 640
+toolchain:
+  - zephyr
+supported:
+  - adc
+  - ble
+  - gpio
+  - i2c
+  - regulator
+  - sensor
+  - spi
+  - usbd
+  - watchdog
+  - counter

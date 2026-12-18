@@ -5,10 +5,12 @@ import { encode, decode } from './cbor.js';
 const SERVICE = '8d53dc1d-1db7-4cd3-868b-8a527460aa84';
 const CHARACTERISTIC = 'da2e7828-fbce-4e01-ae9e-261174997c48';
 const NAME_PREFIX = 'LED_BLE_';
-// the iPixel app's service 0x00fa, which the Draw tab's live preview uses.
-// UUIDs are written out in full: Bluefy on iOS cannot parse the numeric short form.
+// name of rev2's firmware loader
+export const LOADER_NAME = 'LED_BLE_UPDATE';
+// The iPixel app's service, used for live preview.
+// Full UUIDs, as Bluefy cannot parse the short form.
 export const IPIXEL_SERVICE = '000000fa-0000-1000-8000-00805f9b34fb';
-// Nordic UART Service, the badge's console output (cool-s-firmware/src/nus_console.c)
+// Nordic UART Service, for console output
 export const NUS_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 
 const HEADER_SIZE = 8;
@@ -16,18 +18,18 @@ const VERSION_2 = 1 << 3;
 export const READ = 0;
 export const WRITE = 2;
 
-// 20 bytes always fits. 512 is the largest GATT value Web Bluetooth will write.
+// 20 bytes always fit, 512 is the largest value Web Bluetooth can write
 const MIN_FRAGMENT = 20;
 const MAX_FRAGMENT = 512;
 const CONNECT_TIMEOUT = 20000;
 const CONNECT_ATTEMPTS = 3;
 const RETRY_DELAY = 1000;
 const REQUEST_TIMEOUT = 10000;
-// with header and CBOR framing, the echo response of this text is 494 bytes
+// results in a 494 byte echo response
 const PROBE_LENGTH = 480;
-// the id of the badge to connect to again after a reload, see remembered()
+// stores the id of the last badge
 const REMEMBER_KEY = 'cool-s-badge';
-// how long remembered() looks for the badge before giving up quietly
+// how long to look for the last badge
 const ADVERTISEMENT_WAIT = 8000;
 const NO_RESPONSE = 'The badge stopped responding. Connect again to retry.';
 
@@ -59,8 +61,19 @@ const GROUP_TEXT = {
   },
 };
 
-// Whether a known device is in range. Connecting to one that is not can hang until a timeout,
-// so wait for an advertisement where the browser can watch for them, and just try where it cannot.
+// Returns a previously allowed device if it is in range, else null. Connecting to one out of range can hang,
+// so wait for an advertisement where the browser supports it.
+export async function knownDevice(id) {
+  if (!id || !navigator.bluetooth?.getDevices) return null;
+  let device;
+  try {
+    device = (await navigator.bluetooth.getDevices()).find((known) => known.id === id);
+  } catch {
+    return null;
+  }
+  return device && (await advertising(device)) ? device : null;
+}
+
 async function advertising(device) {
   if (!device.watchAdvertisements) return true;
   const controller = new AbortController();
@@ -78,7 +91,7 @@ async function advertising(device) {
 }
 
 export class SmpError extends Error {
-  // group is null for the generic MCUmgr result codes
+  // null for generic MCUmgr result codes
   constructor(rc, group = null) {
     const text = group === null ? RC_TEXT[rc] : GROUP_TEXT[group]?.[rc];
     super(`${text ?? `The badge reported error ${group ?? 'mcumgr'}/${rc}`}.`);
@@ -88,7 +101,7 @@ export class SmpError extends Error {
   }
 }
 
-// Some browsers, possibly Bluefy, only have writeValue, which picks the write type itself.
+// Some browsers only have writeValue.
 export const writeWithoutResponse = (characteristic, data) => (characteristic.writeValueWithoutResponse
   ? characteristic.writeValueWithoutResponse(data) : characteristic.writeValue(data));
 export const writeWithResponse = (characteristic, data) => (characteristic.writeValueWithResponse
@@ -117,7 +130,7 @@ export class SmpClient extends EventTarget {
   #pending = null;
   #received = new Uint8Array(0);
   #firstNotification = 0;
-  // sizes of the notifications for the current request, reported when it times out
+  // received sizes, reported on a timeout
   #chunks = [];
 
   async choose() {
@@ -127,11 +140,7 @@ export class SmpClient extends EventTarget {
     }));
   }
 
-  /*
-   * After a reload: the badge connected before, if the browser still lets the page use it
-   * (getDevices(), which Chrome only has with its new Bluetooth permissions) and it is advertising.
-   * null if not, then Connect asks as usual. use() it to connect to it.
-   */
+  /* The last badge, if the browser still allows access and it is in range, else null. */
   async remembered() {
     let id;
     try {
@@ -139,23 +148,24 @@ export class SmpClient extends EventTarget {
     } catch {
       return null;
     }
-    if (!id || !navigator.bluetooth?.getDevices) return null;
-    let device;
-    try {
-      device = (await navigator.bluetooth.getDevices()).find((known) => known.id === id);
-    } catch {
-      return null;
-    }
-    return device && (await advertising(device)) ? device : null;
+    return knownDevice(id);
   }
 
-  // Connect to this badge by itself after the next reload, or not.
+  // Opens the device picker for the firmware loader, needs a click.
+  async chooseLoader() {
+    return navigator.bluetooth.requestDevice({
+      filters: [{ name: LOADER_NAME }],
+      optionalServices: [SERVICE],
+    });
+  }
+
+  // Whether to reconnect to this badge after a reload.
   remember(on) {
     try {
       if (on && this.device) localStorage.setItem(REMEMBER_KEY, this.device.id);
       else localStorage.removeItem(REMEMBER_KEY);
     } catch {
-      // storage blocked: Connect asks after a reload
+      // storage is blocked
     }
   }
 
@@ -173,8 +183,7 @@ export class SmpClient extends EventTarget {
   async connect() {
     const { gatt } = this.device;
     try {
-      // Android often fails the first connection or service discovery (GATT status 133)
-      // and succeeds when asked again.
+      // Android often fails the first attempt (GATT status 133).
       for (let attempt = 1; ; attempt++) {
         let timedOut = false;
         try {
@@ -209,16 +218,15 @@ export class SmpClient extends EventTarget {
     const server = await gatt.connect();
     const service = await server.getPrimaryService(SERVICE);
     const characteristic = await service.getCharacteristic(CHARACTERISTIC);
-    // the same object can come back on reconnect, so do not stack listeners
+    // avoid adding the listener twice on a reconnect
     characteristic.removeEventListener('characteristicvaluechanged', this.#onNotification);
     characteristic.addEventListener('characteristicvaluechanged', this.#onNotification);
     await characteristic.startNotifications();
     this.#characteristic = characteristic;
   }
 
-  // Web Bluetooth does not expose the MTU, and some systems silently cut writes that
-  // are too long. The badge splits long responses at MTU - 3, so ask it for a long
-  // echo and look at the size of the first piece.
+  // Web Bluetooth does not expose the MTU, and some systems silently cut writes that are too long.
+  // Request a long echo and derive the MTU from the size of its first notification.
   async #negotiate() {
     this.bufferSize = 256;
     this.fragmentSize = MIN_FRAGMENT;
@@ -229,9 +237,7 @@ export class SmpClient extends EventTarget {
       if (!(error instanceof SmpError)) throw error;
     }
 
-    // The echo comes back in one notification as long as the MTU allows, so its size is
-    // min(echo, MTU - 3). It stays under 512 bytes, the largest attribute value: Android drops
-    // longer notifications, which firmware up to v0.7 sends with an MTU of 517.
+    // The echo has to stay under 512 bytes, as Android drops longer notifications.
     if (this.bufferSize < 600) return; // no room for the probe
     await this.request(WRITE, 0, 0, { d: '-'.repeat(PROBE_LENGTH) });
     this.fragmentSize = Math.min(MAX_FRAGMENT, Math.max(MIN_FRAGMENT, this.#firstNotification));
@@ -250,7 +256,7 @@ export class SmpClient extends EventTarget {
     if (wasConnected) this.dispatchEvent(new Event('disconnect'));
   };
 
-  // One request at a time: the badge has a single reassembly buffer.
+  // One request at a time, the badge has a single reassembly buffer.
   request(op, group, id, payload = {}, timeout = REQUEST_TIMEOUT) {
     const result = this.#queue.then(() => this.#exchange(op, group, id, payload, timeout));
     this.#queue = result.catch(() => {});
@@ -293,8 +299,7 @@ export class SmpClient extends EventTarget {
     };
 
     try {
-      // A lost fragment leaves the badge waiting for the rest of the packet, and it
-      // only forgets that on disconnect. So a failure here ends the connection.
+      // After a lost fragment the badge waits for the rest until the link is closed, so disconnect.
       const [, result] = await withTimeout(
         Promise.all([send(), response]), timeout,
         () => `${NO_RESPONSE} (Request ${group}/${id}, ${packet.length} bytes. ` +
@@ -314,7 +319,6 @@ export class SmpClient extends EventTarget {
     const { buffer, byteOffset, byteLength } = target.value;
     const chunk = new Uint8Array(buffer, byteOffset, byteLength);
     this.#firstNotification ||= byteLength;
-    // the length, and for a chunk that starts a packet, the length its header announces
     this.#chunks.push(this.#received.length === 0 && byteLength >= HEADER_SIZE
       ? `${byteLength}[${HEADER_SIZE + new DataView(buffer, byteOffset, byteLength).getUint16(2)}]`
       : String(byteLength));

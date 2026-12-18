@@ -1,11 +1,9 @@
-# Publishes web/ together with the firmware the web UI offers: the newest successful build of
-# main and the latest release, both served from the site itself, since release downloads and
-# Actions artifacts cannot be fetched by a page on another origin.
+# Publishes web/ together with the latest development build and release of the firmware.
 # Needs Settings > Pages > Source set to "GitHub Actions" once.
 name: Deploy web UI
 
 on:
-  # every push builds the firmware first, so this also covers changes to web/
+  # runs after every firmware build, so this also covers changes to web/
   workflow_run:
     workflows: [Firmware]
     types: [completed]
@@ -23,7 +21,7 @@ concurrency:
 
 jobs:
   build:
-    # also after a failed build, which keeps the last good firmware but still publishes web/
+    # also after a failed build, to still publish web/
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event.workflow_run.event == 'release' ||
@@ -44,6 +42,7 @@ jobs:
           latest=null
           release=null
 
+          # file: rev1's package, files: packages by SoC, loaders: rev2's firmware loader updates
           run=$(gh run list --workflow firmware.yml --branch main --event push --status success --limit 1 \
             --json databaseId,headSha --jq '.[0] // empty | "\(.databaseId) \(.headSha)"')
           if [ -n "$run" ]; then
@@ -53,8 +52,19 @@ jobs:
               dir=$(find build -mindepth 1 -maxdepth 1 -type d | head -n 1)
               mkdir -p _site/firmware/latest
               cp "$dir/dfu_application.zip" _site/firmware/latest/
-              latest=$(jq --arg sha "$sha" --arg repo "$GH_REPO" \
-                '. + {file: "firmware/latest/dfu_application.zip", url: "https://github.com/\($repo)/commit/\($sha)"}' \
+              files='{"nrf52840": "firmware/latest/dfu_application.zip"}'
+              if gh run download "$id" --pattern 'cool-s-rev2-firmware-*' --dir build-rev2; then
+                dir2=$(find build-rev2 -mindepth 1 -maxdepth 1 -type d | head -n 1)
+                cp "$dir2/dfu_application.zip" _site/firmware/latest/dfu_application-rev2.zip
+                files=$(jq '. + {nrf54lm20a: "firmware/latest/dfu_application-rev2.zip"}' <<< "$files")
+                if [ -f "$dir2/dfu_fw_loader_installer.zip" ]; then
+                  cp "$dir2/dfu_fw_loader_installer.zip" _site/firmware/latest/loader-rev2.zip
+                  loaders='{"nrf54lm20a": "firmware/latest/loader-rev2.zip"}'
+                fi
+              fi
+              latest=$(jq --arg sha "$sha" --arg repo "$GH_REPO" --argjson files "$files" \
+                --argjson loaders "${loaders:-null}" \
+                '. + {file: "firmware/latest/dfu_application.zip", files: $files, loaders: $loaders, url: "https://github.com/\($repo)/commit/\($sha)"}' \
                 "$dir/version.json")
             fi
           fi
@@ -64,8 +74,22 @@ jobs:
             file=$(ls rel | head -n 1)
             mkdir -p _site/firmware/release
             cp "rel/$file" _site/firmware/release/
-            release=$(gh release view "$tag" --json tagName,name,publishedAt,url | jq --arg file "firmware/release/$file" \
-              '{tag: .tagName, version: (.tagName | ltrimstr("v")), name, date: .publishedAt, url, file: $file}')
+            files=$(jq -n --arg file "firmware/release/$file" '{nrf52840: $file}')
+            # releases from before rev2 have none
+            if gh release download "$tag" --pattern '*-rev2.zip' --dir rel-rev2; then
+              file2=$(ls rel-rev2 | head -n 1)
+              cp "rel-rev2/$file2" _site/firmware/release/
+              files=$(jq --arg file "firmware/release/$file2" '. + {nrf54lm20a: $file}' <<< "$files")
+            fi
+            rel_loaders=null
+            if gh release download "$tag" --pattern '*-rev2-loader.zip' --dir rel-loader; then
+              file3=$(ls rel-loader | head -n 1)
+              cp "rel-loader/$file3" _site/firmware/release/
+              rel_loaders=$(jq -n --arg file "firmware/release/$file3" '{nrf54lm20a: $file}')
+            fi
+            release=$(gh release view "$tag" --json tagName,name,publishedAt,url | \
+              jq --arg file "firmware/release/$file" --argjson files "$files" --argjson loaders "$rel_loaders" \
+              '{tag: .tagName, version: (.tagName | ltrimstr("v")), name, date: .publishedAt, url, file: $file, files: $files, loaders: $loaders}')
           fi
 
           jq -n --argjson latest "$latest" --argjson release "$release" '{latest: $latest, release: $release}' \
@@ -87,7 +111,7 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v5
         continue-on-error: true
-      # its errors are mostly temporary ones on GitHub's side
+      # the errors are mostly temporary ones on GitHub's side
       - name: Wait before trying again
         if: steps.deployment.outcome == 'failure'
         run: sleep 60

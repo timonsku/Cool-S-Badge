@@ -11,3 +11,29 @@ config NRF_DEFAULT_IPC_RADIO
 
 config NETCORE_IPC_RADIO_BT_HCI_IPC
 	default y
+
+# Rev1 badges in the field depend on the layout in pm_static.yml
+config PARTITION_MANAGER
+	default y if SOC_SERIES_NRF52
+
+# rev2's Bluetooth firmware loader
+config SUPPORT_FIRMWARE_LOADER_COOL_S
+	bool
+	default y
+
+choice FIRMWARE_LOADER
+
+config FIRMWARE_LOADER_IMAGE_COOL_S
+	bool "Cool S badge Bluetooth loader"
+	depends on SUPPORT_FIRMWARE_LOADER_COOL_S
+	help
+	  NCS's ble_mcumgr firmware loader with the badge's LEDs and buttons,
+	  see fw_loader/src/main.c.
+
+endchoice
+
+config FIRMWARE_LOADER_IMAGE_NAME
+	default "fw_loader" if FIRMWARE_LOADER_IMAGE_COOL_S
+
+config FIRMWARE_LOADER_IMAGE_PATH
+	default "$(APP_DIR)/fw_loader" if FIRMWARE_LOADER_IMAGE_COOL_S

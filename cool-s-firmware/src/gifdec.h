@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-/* Largest canvas accepted, the size of the display the badge poses as. */
+/* Largest canvas accepted */
 #define GD_MAX_PIXELS (32 * 16)
 
 #ifdef __cplusplus

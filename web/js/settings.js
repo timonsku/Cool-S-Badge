@@ -1,20 +1,42 @@
-// The Settings tab: brightness, the mode the badge starts in, and its Bluetooth name.
-// See the settings commands in cool-s-firmware/src/media_mgmt.c.
+// The Settings tab
 
 import { app } from './app.js';
-import { $, notify } from './dom.js';
+import { $, el, notify } from './dom.js';
+import { LAYOUTS } from './firmware-file.js';
 
 const PREFIX = 'LED_BLE_';
-// cool-s-firmware/src/badge_settings.h: printable ASCII without quotes or backslashes
+// has to match badge_name_valid() in the firmware
 const NAME_CHARS = /^[\x20-\x21\x23-\x5b\x5d-\x7e]*$/;
-// what firmware without the settings commands starts with
+// brightness of firmware without settings
 const LEGACY_BRIGHTNESS = 30;
 
-// undefined: not read yet, null: the firmware has no settings commands
+// Accelerometer settings as LIS2DW12 register values, in the order of enum accel_param in accel.h.
+// Times are in samples at hz.
+const ms = (samples, hz) => `${Math.round((samples / hz) * 1000)} ms`;
+const ACCEL = [
+  { group: 'Taps', label: 'Tap strength, left or right', min: 0, max: 31,
+    text: (v) => (v ? `${Math.round(v * 62.5)} mg` : 'Off') },
+  { label: 'Tap strength, top or bottom', min: 0, max: 31, text: (v) => (v ? `${Math.round(v * 62.5)} mg` : 'Off') },
+  { label: 'Tap strength, front or back', min: 0, max: 31, text: (v) => (v ? `${Math.round(v * 62.5)} mg` : 'Off') },
+  { label: 'Longest tap', min: 0, max: 3, text: (v, hz) => ms(v ? 8 * v : 4, hz) },
+  { label: 'Quiet after a tap', min: 0, max: 3, text: (v, hz) => ms(v ? 4 * v : 2, hz) },
+  { label: 'Most time between double taps', min: 0, max: 15, text: (v, hz) => ms(v ? 32 * v : 16, hz) },
+  { group: 'Orientation', label: 'Tilt before another side is up', min: 0, max: 3,
+    text: (v) => `${[80, 70, 60, 50][v]}°` },
+  { group: 'Falls', label: 'Free fall below', min: 0, max: 7,
+    text: (v) => `${[156, 219, 250, 312, 344, 406, 469, 500][v]} mg` },
+  { label: 'Shortest fall', min: 0, max: 63, text: (v, hz) => ms(v, hz) },
+  { group: 'Jolts, still and moving', label: 'Jolt strength', min: 1, max: 63, text: (v) => `${v * 31.25} mg` },
+  { label: 'Shortest jolt', min: 0, max: 3, text: (v, hz) => (v ? ms(v, hz) : 'One sample') },
+  { label: 'Still after', min: 0, max: 15,
+    text: (v, hz) => (v ? `${((512 * v) / hz).toFixed(1)} s` : ms(16, hz)) },
+];
+
+// undefined: not read yet, null: not supported
 let settings;
 let loading = false;
 
-// the slider sends its newest value once the one before has arrived
+// the latest value, sent once the previous one has arrived
 let brightnessWanted = null;
 let brightnessSending = false;
 
@@ -63,7 +85,6 @@ export function resetSettings() {
   show();
 }
 
-// fills the controls from what the badge reported
 function show() {
   const known = Boolean(settings);
   const brightness = known ? settings.brightness : legacy() ? LEGACY_BRIGHTNESS : null;
@@ -74,7 +95,39 @@ function show() {
   $('#settings-name').value = known ? settings.name : '';
   $('#settings-name').placeholder = known ? settings.default : '';
   $('#settings-name').maxLength = nameMax();
+  if (known && settings.accel) {
+    ACCEL.forEach((_, i) => { $(`#settings-accel-${i}`).value = settings.accel[i] ?? ACCEL[i].min; });
+  }
   update();
+}
+
+const accelValues = () => Uint8Array.from(ACCEL, (_, i) => Number($(`#settings-accel-${i}`).value));
+
+async function saveAccel(values) {
+  try {
+    await app.badge.setSettings({ accel: values });
+    if (values.length) settings.accel = values;
+    else await loadSettings();
+  } catch (error) {
+    if (app.smp.connected) notify(`Could not change the motion settings: ${error.message}`, 'error');
+    show();
+  }
+}
+
+function setupAccel() {
+  const rows = [];
+  ACCEL.forEach(({ group, label, min, max }, i) => {
+    if (group) rows.push(el('h3', { textContent: group }));
+    const input = el('input', { id: `settings-accel-${i}`, type: 'range', min, max, step: 1, value: min,
+      disabled: true, autocomplete: 'off' });
+    rows.push(el('label', { htmlFor: input.id, textContent: label }),
+      el('div', { className: 'slider' }, input, el('output', { id: `settings-accel-${i}-value`, htmlFor: input.id })));
+    input.addEventListener('input', update);
+    // only when released
+    input.addEventListener('change', () => saveAccel(accelValues()));
+  });
+  $('#settings-accel').replaceChildren(...rows);
+  $('#settings-accel-reset').addEventListener('click', () => saveAccel(new Uint8Array()));
 }
 
 function update() {
@@ -83,6 +136,7 @@ function update() {
 
   $('#settings-unsupported').hidden = !(app.ready && legacy());
   $('#settings-disconnected').hidden = app.ready;
+  $('#settings-board').textContent = app.ready && app.soc ? (LAYOUTS[app.soc]?.name ?? app.soc) : '–';
 
   const slider = $('#settings-brightness');
   slider.disabled = !connected;
@@ -94,10 +148,22 @@ function update() {
   for (const radio of document.querySelectorAll('input[name="settings-boot"]')) {
     radio.disabled = !known || !app.ready || app.busy;
   }
-  // from v0.10 on the badge starts with its one default file, set in the Media tab
+  // v0.10+ has a default file instead of a start mode
   const noBoot = known && !('boot' in settings);
   $('#settings-boot-choices').hidden = noBoot;
   $('#settings-boot-hint').hidden = noBoot;
+
+  const hasAccel = known && Boolean(settings.accel);
+  $('#settings-motion').hidden = !hasAccel;
+  if (hasAccel) {
+    const hz = settings.accel_rate || 400;
+    ACCEL.forEach(({ text }, i) => {
+      const slider = $(`#settings-accel-${i}`);
+      slider.disabled = !app.ready || app.busy;
+      $(`#settings-accel-${i}-value`).textContent = text(Number(slider.value), hz);
+    });
+    $('#settings-accel-reset').disabled = !app.ready || app.busy;
+  }
 
   const input = $('#settings-name');
   const name = input.value.trim();
@@ -124,6 +190,7 @@ async function saveName(name) {
 }
 
 export function setupSettings() {
+  setupAccel();
   const slider = $('#settings-brightness');
   slider.addEventListener('input', () => {
     $('#settings-brightness-value').textContent = `${slider.value} %`;
@@ -139,7 +206,7 @@ export function setupSettings() {
         await app.badge.setSettings({ boot: radio.value });
         settings.boot = radio.value;
       });
-      // put the choice back if it did not arrive
+      // restore the previous choice if it failed
       if (settings && settings.boot === before) show();
     });
   }
@@ -160,7 +227,7 @@ export function setupSettings() {
   app.addEventListener('change', update);
   show();
 
-  // read again whenever the tab is opened, in case something else changed them since connecting
+  // the settings may have changed since connecting
   return () => {
     if (app.ready && !app.busy) loadSettings();
   };

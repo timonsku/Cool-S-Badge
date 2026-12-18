@@ -1,13 +1,9 @@
 /*
- * Console output over Bluetooth. Everything printed to the console (the log,
- * printk and Lua's print) also goes out on the Nordic UART Service, which the
- * web UI shows. The USB console gets it as before, and the shell stays on USB.
+ * Copies console output to the Nordic UART Service for the web UI. Recent output
+ * is buffered, so a new connection also sees what came before. Output only.
  *
- * Output only. The newest BUFFER_SIZE bytes are kept, so whoever subscribes
- * also sees what came before, the start of the log included.
- *
- * Zephyr's nus-console snippet would move the console and the shell to NUS
- * instead, and with them mcumgr over USB.
+ * Zephyr's nus-console snippet is not used as it would move the shell and
+ * mcumgr away from USB.
  */
 
 #include <zephyr/kernel.h>
@@ -22,9 +18,9 @@
 #include <zephyr/bluetooth/services/nus.h>
 
 #define BUFFER_SIZE 2048
-/* what is dropped at once when the buffer is full, so a full buffer stays cheap */
+/* bytes dropped at once when the buffer is full */
 #define DROP_SIZE 64
-/* ATT_MTU 247 minus the notification header, which every phone can take */
+/* MTU 247 minus the header */
 #define CHUNK_MAX 244
 
 static const struct device *const usb_console = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
@@ -33,10 +29,7 @@ RING_BUF_DECLARE(output, BUFFER_SIZE);
 static struct k_spinlock lock;
 static atomic_t subscribed;
 
-/*
- * Its own queue: notifications wait there for a free buffer, which would hold
- * up the system work queue, and printing must never wait for Bluetooth.
- */
+/* Own queue, as sending may block */
 static K_THREAD_STACK_DEFINE(send_stack, 1024);
 static struct k_work_q send_queue;
 static void send(struct k_work *work);
@@ -66,12 +59,11 @@ static void send(struct k_work *work)
 		}
 		int rc = bt_nus_send(NULL, chunk, len);
 
-		/* only taken out now, so a full buffer drops older output rather than this */
 		key = k_spin_lock(&lock);
 		ring_buf_get(&output, NULL, len);
 		k_spin_unlock(&lock, key);
 		if (rc) {
-			/* the connection went away; what is left waits for the next one */
+			/* disconnected, keep the rest for the next connection */
 			return;
 		}
 	}
@@ -96,7 +88,7 @@ static int console_out(int c)
 	k_spin_unlock(&lock, key);
 
 	if (atomic_get(&subscribed)) {
-		/* a moment later, so a line goes out in one notification */
+		/* short delay to collect whole lines */
 		k_work_schedule_for_queue(&send_queue, &send_work, K_MSEC(5));
 	}
 	return c;
@@ -122,7 +114,7 @@ static int nus_console_init(void)
 	k_thread_name_set(&send_queue.thread, "nus_console");
 	bt_nus_cb_register(&nus_callbacks, NULL);
 
-	/* in place of the UART console's hooks, which were installed before */
+	/* replaces the UART console's hooks */
 	__stdout_hook_install(console_out);
 	__printk_hook_install(console_out);
 	return 0;

@@ -1,10 +1,14 @@
-// The commands this UI needs, on top of SmpClient.
+// Badge commands on top of SmpClient
 
 import { encode } from './cbor.js';
 import { READ, WRITE, RC, SmpError, IPIXEL_SERVICE, writeWithResponse } from './smp.js';
 
 const GROUP = { OS: 0, IMAGE: 1, STAT: 2, FS: 8, MEDIA: 64 };
-const OS = { RESET: 5 };
+const OS = { RESET: 5, BOOTLOADER_INFO: 8 };
+// mcuboot_mode in the bootloader info
+const MODE_FIRMWARE_LOADER = 7;
+// boot mode that starts the firmware loader
+const BOOT_MODE_LOADER = 1;
 const IMAGE = { STATE: 0, UPLOAD: 1 };
 const FS = { FILE: 0, CLOSE: 4 };
 const MEDIA = {
@@ -18,19 +22,18 @@ const FS_ERR_NOT_FOUND = 3;
 const isNotFound = (error) => error instanceof SmpError &&
   (error.group === null ? error.rc === RC.NOT_FOUND : error.group === GROUP.FS && error.rc === FS_ERR_NOT_FOUND);
 const UPLOAD_PATH = `${MOUNT}/.upload`;
-// relative to the root, '' for the root itself
 const fullPath = (path) => `${MOUNT}${path && `/${path}`}`;
 
-// the first firmware chunk waits for the whole slot to be erased
+// the first firmware chunk waits for the slot to be erased
 const ERASE_TIMEOUT = 120000;
 const FLASH_TIMEOUT = 20000;
-// activating an image that was not just uploaded waits up to 30 seconds for button presses
+// may wait for button presses
 const ACTIVATE_TIMEOUT = 45000;
-// what boot_set_next's refusal in update_approval.c turns into
+// returned when update_approval.c refuses to activate an image
 const IMAGE_ERR_UNKNOWN = 1;
 const MAX_DOWNLOAD = 1024 * 1024;
 const IPIXEL_WRITE = '0000fa02-0000-1000-8000-00805f9b34fb';
-// cool-s-firmware/src/preview.h
+// has to match cool-s-firmware/src/preview.h
 export const PREVIEW_MAX = 16 * 1024;
 
 export class Badge {
@@ -41,20 +44,20 @@ export class Badge {
     smp.addEventListener('disconnect', () => { this.#pixelWriter = null; });
   }
 
-  // The iPixel app's live drawing: shows one pixel without saving anything.
+  // Shows one pixel through the iPixel app's live drawing packet, without saving anything.
   // Packet: length, 0, command 5, type 1, 0, R, G, B, x, y. The badge takes x as the LED index.
-  // Its "stop drawing" packet would save the LEDs as default.png, so it is never sent.
+  // Never send its "stop drawing" packet, it would save the LEDs as default.png.
   async showPixel(index, color) {
     if (!this.#pixelWriter) {
       const service = await this.smp.device.gatt.getPrimaryService(IPIXEL_SERVICE);
       this.#pixelWriter = await service.getCharacteristic(IPIXEL_WRITE);
     }
     const packet = Uint8Array.of(10, 0, 5, 1, 0, color >> 16, color >> 8, color, index, 0);
-    // with a response, so nothing is dropped and writes cannot pile up
+    // with a response, so writes are not dropped and cannot pile up
     await writeWithResponse(this.#pixelWriter, packet);
   }
 
-  // The iPixel app's brightness packet, for firmware without settings(): 5, 0, command 4, 0x80, percent.
+  // For firmware without settings(). Packet: 5, 0, command 4, 0x80, percent.
   async #ipixelBrightness(percent) {
     if (!this.#pixelWriter) {
       const service = await this.smp.device.gatt.getPrimaryService(IPIXEL_SERVICE);
@@ -63,7 +66,7 @@ export class Badge {
     await writeWithResponse(this.#pixelWriter, Uint8Array.of(5, 0, 4, 0x80, percent));
   }
 
-  // { brightness, boot, name, default, max }, see media_mgmt.c. null if the firmware has no settings.
+  // See media_mgmt.c for the fields. null if the firmware has no settings.
   async settings() {
     try {
       return await this.smp.request(READ, GROUP.MEDIA, MEDIA.SETTINGS);
@@ -73,7 +76,7 @@ export class Badge {
     }
   }
 
-  // any of { brightness, boot, name }; the badge saves them a few seconds later
+  // accepts any of the fields of settings()
   async setSettings(changes) {
     try {
       await this.smp.request(WRITE, GROUP.MEDIA, MEDIA.SET_SETTINGS, changes);
@@ -85,12 +88,12 @@ export class Badge {
     }
   }
 
-  // works with any firmware, the oldest ones through the iPixel packet
+  // legacy: use the iPixel packet
   setBrightness(percent, legacy) {
     return legacy ? this.#ipixelBrightness(percent) : this.setSettings({ brightness: percent });
   }
 
-  // { usb, mv?, percent? }, null if the firmware cannot tell
+  // { usb, mv?, percent? }, null if not supported
   async battery() {
     try {
       return await this.smp.request(READ, GROUP.MEDIA, MEDIA.BATTERY);
@@ -107,14 +110,32 @@ export class Badge {
     } catch (error) {
       if (!(error instanceof SmpError)) throw error;
     }
+    // Without statistics it is either old firmware or the firmware loader
+    const inLoader = !fields && (await this.#bootloaderMode()) === MODE_FIRMWARE_LOADER;
     return {
       version: fields?.version_major === undefined ? null : `${fields.version_major}.${fields.version_minor}`,
-      // newer firmware wants button presses before it accepts an image
+      // uploads need button presses
       needsPresses: fields?.upload_approval === 1,
+      // firmware that does not report a board is rev1
+      soc: fields?.board_rev === 2 || inLoader ? 'nrf54lm20a' : 'nrf52840',
+      // updates go through the firmware loader (rev2)
+      fwLoader: fields?.fw_loader === 1 || inLoader,
+      inLoader,
     };
   }
 
-  // null means the firmware predates media management
+  // null if not supported
+  async #bootloaderMode() {
+    try {
+      const { mode } = await this.smp.request(READ, GROUP.OS, OS.BOOTLOADER_INFO, { query: 'mode' });
+      return mode ?? null;
+    } catch (error) {
+      if (!(error instanceof SmpError)) throw error;
+      return null;
+    }
+  }
+
+  // null if not supported
   async storage() {
     try {
       return await this.smp.request(READ, GROUP.MEDIA, MEDIA.INFO);
@@ -124,7 +145,7 @@ export class Badge {
     }
   }
 
-  // null when the firmware does not know the folder, as firmware before Lua scripts and "lua"
+  // null if the firmware does not support the folder
   async list(dir) {
     const found = [];
     let skip = 0;
@@ -144,8 +165,8 @@ export class Badge {
     return found.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   }
 
-  // The stock group keeps the last file open, and mixes up offsets if a new
-  // transfer to the same path starts before that is closed.
+  // The stock group mixes up offsets if a new transfer to the same path starts
+  // before the previous file is closed.
   closeFile() {
     return this.smp.request(WRITE, GROUP.FS, FS.CLOSE, {}, FLASH_TIMEOUT);
   }
@@ -155,8 +176,7 @@ export class Badge {
     await this.smp.request(WRITE, GROUP.MEDIA, MEDIA.PREPARE, { dir }, FLASH_TIMEOUT);
   }
 
-  // Stock file upload, straight to path. Only the media folders go through
-  // prepareUpload() and upload(), which never leave a partial file behind.
+  // Writes directly to path, so a dropped link leaves a partial file. Use upload() for media.
   async #writeFile(path, data, onProgress) {
     let off = 0;
     while (off < data.length) {
@@ -178,7 +198,7 @@ export class Badge {
       await this.#writeFile(UPLOAD_PATH, data, onProgress);
       await this.smp.request(WRITE, GROUP.MEDIA, MEDIA.COMMIT, { dir, name, size: data.length }, FLASH_TIMEOUT);
     } catch (error) {
-      // give the space back; if the link is gone, the next upload does this instead
+      // free the space of the partial upload
       if (this.smp.connected) await this.prepareUpload(dir).catch(() => {});
       if (error instanceof SmpError && error.group === null && [RC.BAD_STATE, RC.NO_MEMORY].includes(error.rc)) {
         throw new Error('The badge could not store the whole file. The storage is probably full.');
@@ -193,8 +213,8 @@ export class Badge {
     return data;
   }
 
-  // The files and folders in one folder, path relative to the root ('' is the root), hidden ones
-  // left out: [{ name, isDir, size }]. null means the firmware cannot list outside the media folders.
+  // Files and folders in a folder relative to the root, hidden ones left out: [{ name, isDir, size }].
+  // null if not supported.
   async entries(path = '') {
     const found = [];
     let skip = 0;
@@ -217,8 +237,7 @@ export class Badge {
     return found;
   }
 
-  // Every file below path ('' is the root), hidden ones left out.
-  // null means the firmware cannot list outside the media folders.
+  // All files below a path relative to the root, hidden ones left out. null if not supported.
   async walk(path = '') {
     const entries = await this.entries(path);
     if (!entries) return null;
@@ -231,18 +250,18 @@ export class Badge {
     return found;
   }
 
-  // The file manager's commands, paths relative to the root. They need firmware whose
-  // settings() has default_png; the others answer NOT_SUPPORTED.
+  // The file manager's commands, with paths relative to the root. Firmware without them
+  // answers NOT_SUPPORTED.
   async mkdir(path) {
     await this.#fileCommand(MEDIA.MKDIR, { path: fullPath(path) }, 'There is already something of that name.');
   }
 
-  // a file, or a folder once it is empty
+  // folders have to be empty
   async removePath(path) {
     await this.#fileCommand(MEDIA.REMOVE, { path: fullPath(path) }, 'The folder is not empty.');
   }
 
-  // also moves; the defaults in the settings follow the file
+  // also moves, and updates the settings
   async rename(from, to) {
     await this.#fileCommand(MEDIA.RENAME, { from: fullPath(from), to: fullPath(to) },
       'There is already something of that name.');
@@ -261,8 +280,7 @@ export class Badge {
     }
   }
 
-  // Any file, path relative to the root. The badge only moves it into place once
-  // it is complete, making the folders on the way. Needs firmware with walk().
+  // Writes a file atomically, creating missing folders. Needs firmware with walk().
   async put(path, data, onProgress) {
     await this.closeFile();
     try {
@@ -277,8 +295,7 @@ export class Badge {
     }
   }
 
-  // For firmware without put(): a file in the root, written in place. Not atomic,
-  // a dropped link leaves it cut short until it is written again.
+  // For firmware without put(). Not atomic, a dropped link leaves a partial file.
   async putInRoot(name, data, onProgress) {
     await this.closeFile();
     try {
@@ -289,7 +306,7 @@ export class Badge {
     }
   }
 
-  // path is relative to the file system root; resolves to null if there is no such file
+  // relative to the root, null if there is no such file
   async readFile(path, signal) {
     await this.closeFile();
     try {
@@ -318,7 +335,7 @@ export class Badge {
     }
   }
 
-  // Plays a GIF on the badge from its RAM; nothing is written to flash.
+  // Plays a GIF from RAM without saving it.
   async previewGif(data) {
     try {
       let off = 0;
@@ -339,12 +356,12 @@ export class Badge {
     }
   }
 
-  // stops the preview; its frame stays up until the next drawing or button press
+  // stops the preview, its last frame stays
   endPreview() {
     return this.smp.request(WRITE, GROUP.MEDIA, MEDIA.PREVIEW, { len: 0 });
   }
 
-  // Shows the script lua/<name> on the badge. False if the firmware cannot.
+  // Runs lua/<name> on the badge. False if not supported.
   async runScript(name) {
     try {
       await this.smp.request(WRITE, GROUP.MEDIA, MEDIA.RUN, { dir: 'lua', name });
@@ -355,7 +372,7 @@ export class Badge {
     }
   }
 
-  // { running, path, error } of the last script the badge started, null if the firmware cannot tell.
+  // { running, path, error } of the last script, null if not supported
   async scriptStatus() {
     try {
       return await this.smp.request(READ, GROUP.MEDIA, MEDIA.SCRIPT, {});
@@ -387,7 +404,7 @@ export class Badge {
         WRITE, GROUP.IMAGE, IMAGE.UPLOAD, { ...request, data: data.subarray(off, off + size) },
         off === 0 ? ERASE_TIMEOUT : FLASH_TIMEOUT,
       );
-      // the badge names the next offset, which is how an interrupted upload resumes
+      // the badge names the next offset, to resume interrupted uploads
       const next = response.off;
       if (!Number.isInteger(next) || next > data.length) {
         throw new Error('The badge sent an invalid upload offset.');
@@ -399,13 +416,14 @@ export class Badge {
     }
   }
 
-  // Boots once. Unless the new image then confirms itself, MCUboot goes back to the previous one.
+  // Boots an image once. MCUboot reverts to the previous one unless it confirms itself.
   testImage(hash) {
     return this.smp.request(WRITE, GROUP.IMAGE, IMAGE.STATE, { hash, confirm: false }, ACTIVATE_TIMEOUT);
   }
 
   isNotApproved(error) {
     if (!(error instanceof SmpError)) return false;
+    // also when restarting into the firmware loader is refused
     if (error.group === null) return error.rc === RC.ACCESS_DENIED;
     return error.group === GROUP.IMAGE && error.rc === IMAGE_ERR_UNKNOWN;
   }
@@ -414,7 +432,12 @@ export class Badge {
     return this.smp.request(WRITE, GROUP.OS, OS.RESET);
   }
 
-  // The badge restarts right after answering and erases its whole storage while starting.
+  // restarts into the firmware loader (rev2), needs button presses
+  enterLoader() {
+    return this.smp.request(WRITE, GROUP.OS, OS.RESET, { boot_mode: BOOT_MODE_LOADER }, ACTIVATE_TIMEOUT);
+  }
+
+  // Restarts the badge and erases its storage.
   async formatStorage() {
     await this.closeFile();
     try {
@@ -430,7 +453,7 @@ export class Badge {
     }
   }
 
-  // bytes of data that still fit in one SMP packet next to the other fields
+  // bytes of data that still fit in the packet
   #room(request, remaining) {
     const overhead = 8 + encode({ ...request, data: new Uint8Array(0) }).length + 2;
     return Math.min(remaining, this.smp.bufferSize - overhead);

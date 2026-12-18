@@ -10,23 +10,23 @@ import { tooLarge, fitImage, badgeFrames } from './image-resize.js';
 import { PREVIEW_MAX } from './badge.js';
 import { encodePng, encodeGif } from './image-encode.js';
 
-// Left free for littlefs copy-on-write and the settings the badge saves itself.
+// left free for littlefs and the settings
 const RESERVED_BLOCKS = 2;
-// A tiny file can declare a huge canvas and hang the browser.
+// protects against tiny files that declare a huge canvas
 const MAX_PREVIEW_SIDE = 2048;
-// The files the badge shows when nothing in a folder is selected, in the littlefs root.
+// default files in the root, up to v0.9
 const DEFAULTS = Object.keys(FORMATS).map((folder) => `default.${folder}`);
-// settings.json up to firmware v0.7, which later firmware ignores
+// settings.json was used up to v0.7
 const SETTINGS = ['settings.cbor', 'settings.json'];
 
 let dir = 'gif';
-// the All tab is showing instead of a folder
+// the All tab is open
 let allShown = false;
 let storage; // undefined: not loaded, null: firmware without media management
-// The file each mode starts with, by folder: a path below the root, '' for default.<folder> in
-// the root. null for firmware that always uses the root files and has no file manager commands.
+// Default file by folder, relative to the root. '' for default.<folder> in the root, null if
+// the firmware has no such setting.
 let defaults;
-// by folder; null for a folder the firmware does not have, like lua before Lua scripts
+// by folder, null if not supported by the firmware
 const noFiles = () => Object.fromEntries(Object.keys(FORMATS).map((folder) => [folder, []]));
 let files = noFiles();
 const filesIn = (folder) => files[folder] ?? [];
@@ -63,7 +63,7 @@ export async function refreshMedia() {
     for (const folder of Object.keys(found)) found[folder] = await app.badge.list(folder);
     const settings = await app.badge.settings();
     if (settings && 'default_file' in settings) {
-      // v0.10+: one default file for everything
+      // v0.10+
       set = { single: true, file: settings.default_file, max: settings.path_max };
     } else if (settings && 'default_png' in settings) {
       set = Object.fromEntries(Object.keys(FORMATS).map((folder) => [folder, settings[`default_${folder}`] ?? '']));
@@ -77,37 +77,34 @@ export async function refreshMedia() {
   if (allShown) await refreshBrowser();
 }
 
-// For the All tab.
 export const storageInfo = () => storage;
 export const fileManagerSupported = () => Boolean(defaults);
-// v0.10+ has one default file, older firmware one for each mode
+// v0.10+ has one default file, older firmware one per mode
 export const singleDefault = () => Boolean(defaults?.single);
 
-// The path below the root of the file a mode starts with. Up to v0.9, without a setting or when
-// the badge cannot find it, that is default.<folder> in the root; the badge also copes with that
-// missing. From v0.10 on, the one default file if it is in that folder, else ''.
+// Path of a mode's default file. From v0.10 on the single default file, or '' if it is in another folder.
 export function defaultFor(folder) {
   if (defaults?.single) return defaults.file.startsWith(`${folder}/`) ? defaults.file : '';
   return defaults?.[folder] || `default.${folder}`;
 }
 
-// The folder whose default path could be, or null if it cannot be a default.
+// The folder of a possible default file, null if it cannot be one.
 export function defaultKind(path) {
   if (!defaults) return null;
   const folder = Object.keys(FORMATS).find((name) => FORMATS[name].extension.test(path));
   if (!folder || utf8.encode(path).length > defaults.max) return null;
-  // v0.10+ only shows the files directly in png, gif and lua
+  // v0.10+ only shows files directly in the media folders
   if (defaults.single && !new RegExp(`^${folder}/[^/]+$`).test(path)) return null;
   return folder;
 }
 
-// Makes the file at path (below the root) the one its mode, or from v0.10 on the badge, starts with.
+// Sets the default file.
 export function makeDefault(folder, path) {
   return app.run(async () => {
     if (defaults?.single) {
       await app.badge.setSettings({ default_file: path });
     } else {
-      // the file in the root is what the badge uses without a setting
+      // the file in the root is the default without a setting
       await app.badge.setSettings({ [`default_${folder}`]: path === `default.${folder}` ? '' : path });
     }
     await refreshMedia();
@@ -156,7 +153,7 @@ function updatePreview(key) {
     : preview?.lines ? `${preview.lines} ${preview.lines === 1 ? 'line' : 'lines'}` : '';
 
   if (preview?.text !== undefined) {
-    // the start of a script, so it can be told apart from the others
+    // shows the start of the script
     card.thumb.replaceChildren(el('pre', { className: 'code' }, preview.text.split(/\r?\n/).slice(0, 12).join('\n')));
   } else if (preview?.url) {
     const image = el('img', { src: preview.url, alt: '' });
@@ -175,7 +172,6 @@ function renderFiles() {
       type: 'button', className: 'delete', 'aria-label': `Delete ${file.name}`, textContent: 'Delete',
     });
     remove.addEventListener('click', () => deleteFile(folder, file.name));
-    // scripts open in the Code tab, pictures in the Draw tab
     const open = el('button', { type: 'button', 'aria-label': `Edit ${file.name}`, textContent: 'Edit' });
     open.addEventListener('click', () => (FORMATS[folder].script ? editScript(file.name) : editImage(folder, file.name)));
     const show = el('button', { type: 'button', 'aria-label': `Show ${file.name} on the badge`, textContent: 'Show' });
@@ -241,11 +237,9 @@ function render() {
   update();
 }
 
-// cheap enough to run on every state change
 function update() {
   const usable = app.ready && Boolean(storage);
   const locked = !usable || app.busy;
-  // the backup buttons work for every folder the firmware has
   const folderLocked = locked || files[dir] === null;
 
   $('#media-unsupported').hidden = !(app.ready && storage === null);
@@ -274,7 +268,7 @@ function update() {
 
 async function loadPreviews(signal) {
   while (!signal.aborted && app.ready && previewsOn && !allShown && !$('#panel-media').hidden) {
-    // looked up every round, so switching tabs changes what loads next
+    // the tab may change while loading
     const folder = dir;
     const { label, noun, mime, inspect, script } = FORMATS[folder];
     const file = filesIn(folder).find(({ name }) => !previews.has(keyOf(folder, name)));
@@ -324,14 +318,13 @@ export function canUpload() {
   return app.ready && Boolean(storage) && !app.busy;
 }
 
-// Also used by the drawing tab, which brings its own folder and progress display.
-// The files the badge has in a folder, null if its firmware does not have the folder.
+// The files in a folder on the badge, null if not supported.
 export function filesOn(folder) {
   return files[folder];
 }
 
-// replace: overwrite files of the same name without asking, for the code editor
-// show: put the last uploaded file on the LEDs right away, see showOnBadge
+// replace: overwrite without asking
+// show: display the last uploaded file
 export function uploadFiles(selected, { folder = dir, progress = showProgress, replace = false, show = true } = {}) {
   if (!selected.length) return Promise.resolve(0);
   const { label, noun, extension, inspect } = FORMATS[folder];
@@ -365,7 +358,7 @@ export function uploadFiles(selected, { folder = dir, progress = showProgress, r
     }
     if (!queue.length) return;
 
-    // pictures larger than the LEDs: shrink them in the browser and upload that instead
+    // offer to shrink pictures larger than the LEDs
     const large = queue.filter((item) => !FORMATS[folder].script && tooLarge(item.size));
     if (large.length) {
       progress(`Reading ${large.length === 1 ? large[0].file : `${large.length} pictures`}`);
@@ -404,7 +397,7 @@ export function uploadFiles(selected, { folder = dir, progress = showProgress, r
 
         await app.badge.prepareUpload(folder);
         const info = await app.badge.storage();
-        // even when replacing, the old file keeps its blocks until the new one is complete
+        // a replaced file keeps its blocks until the new one is complete
         const available = Math.max(0, info.free - RESERVED_BLOCKS);
         const needed = blocksFor(data.length, info.block);
         if (needed > available) {
@@ -433,10 +426,8 @@ export function uploadFiles(selected, { folder = dir, progress = showProgress, r
   }).then(() => uploaded);
 }
 
-// Scripts start as if picked with the buttons. The firmware cannot open a picture on request, so it gets
-// the picture as a preview from RAM, like a drawing played from the Draw tab: it stays up until a button
-// press, and the buttons go on from the file shown before.
-// afterUpload: quiet when the firmware cannot do it, the upload itself worked. Returns whether it showed.
+// Scripts are run directly. Pictures are sent as a preview, as the firmware cannot open them on request.
+// afterUpload: no message if not supported. Returns whether it was shown.
 async function showOnBadge(folder, name, data, { afterUpload = false } = {}) {
   const fail = (message) => {
     if (afterUpload) notify(`${name} was uploaded, but the badge could not show it: ${message}`, 'error');
@@ -450,7 +441,7 @@ async function showOnBadge(folder, name, data, { afterUpload = false } = {}) {
       return false;
     }
     let preview = data;
-    // only what the badge shows of it: a PNG becomes a one-frame GIF, a long GIF loses its unseen pixels
+    // convert to a GIF with only the visible pixels
     if (folder === 'png' || data.length > PREVIEW_MAX) {
       const size = FORMATS[folder].inspect(data);
       if (!size) return fail(`it is not a valid ${FORMATS[folder].label} image.`);
@@ -473,7 +464,7 @@ async function showOnBadge(folder, name, data, { afterUpload = false } = {}) {
   }
 }
 
-// The Show buttons: puts a file from one of the media folders on the LEDs.
+// Shows a file from a media folder on the LEDs.
 export function showFile(folder, name) {
   return app.run(async () => {
     const data = await app.badge.download(folder, name);
@@ -481,10 +472,10 @@ export function showFile(folder, name) {
   });
 }
 
-// Asks whether to crop or scale down the pictures in items ({ file, size, fit }, see fitImage),
-// showing both on a row of LEDs. Resolves to 'crop', 'scale' or null.
+// Asks whether to crop or scale pictures ({ file, size, fit }), with a preview of both.
+// Resolves to 'crop', 'scale' or null.
 const FIT_SHOWN = 4;
-// centiseconds: a picture is one frame, which the badge need not redraw often
+// centiseconds
 const STILL_DELAY = 100;
 
 function fitDialog(items, folder) {
@@ -506,7 +497,7 @@ function fitDialog(items, folder) {
       for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
       context.putImageData(image, 0, 0);
     };
-    // animations play as browsers do, which show delays under 2 as 10
+    // like browsers, show delays under 2 as 10
     let frame = 0;
     const step = () => {
       if (!open) return;
@@ -541,14 +532,14 @@ function fitDialog(items, folder) {
   });
 }
 
-// What firmware without walk() can still back up: the files the badge knows by name.
+// backed up if the firmware cannot list files
 const KNOWN_ROOT_FILES = [...DEFAULTS, ...SETTINGS];
-// '/lfs1/' and the path have to fit CONFIG_MCUMGR_GRP_FS_PATH_LEN.
+// CONFIG_MCUMGR_GRP_FS_PATH_LEN minus the mount point
 const MAX_PATH = 64 - '/lfs1/'.length;
 const utf8 = new TextEncoder();
 
-// [{ path, size }] relative to the root; size is undefined for a file that may not exist.
-// complete is false when the firmware cannot list the whole storage.
+// [{ path, size }] relative to the root. size is undefined for files that may not exist,
+// complete is false if the firmware cannot list all files.
 async function listBadge() {
   const all = await app.badge.walk();
   if (all) return { complete: true, found: all };
@@ -562,10 +553,7 @@ async function listBadge() {
   };
 }
 
-// A backup holds every file on the badge, laid out as on its storage: settings.cbor,
-// default.gif, default.png, default.lua, gif/*.gif, png/*.png, lua/*.lua and anything else there is.
-// Hidden files are left out, they are unfinished uploads and temporary copies.
-// Throws if any file could not be read, so nothing relies on a partial backup.
+// Saves all files except for hidden ones. Throws if any file could not be read.
 async function saveBackup() {
   try {
     await refreshMedia();
@@ -611,10 +599,10 @@ function chooseErase() {
   });
 }
 
-// Formats the storage: every file and the settings are gone, as on a new badge.
+// Erases all files and settings.
 function eraseStorage() {
   return app.run(async () => {
-    // the restart would undo an update that is still on trial, and the badge refuses
+    // the restart would revert an unconfirmed update
     const active = (await app.badge.images()).find((image) => image.active);
     if (active && !active.confirmed) {
       throw new Error('The badge is still testing its new firmware. Try again in a minute.');
@@ -641,15 +629,15 @@ function validPath(path) {
   return utf8.encode(path).length <= MAX_PATH && path.split('/').every((part) => part && !part.includes('\0'));
 }
 
-// Turns the zip into what to write where. Media is checked, since the badge tries to show it.
+// Reads a backup and checks its media files.
 async function readBackup(file, complete) {
   const capacity = storage.blocks * storage.block;
   const entries = (await readZip(await file.arrayBuffer(), capacity))
     .map(({ path, data }) => ({ path: path.replace(/\\/g, '/').replace(/^\/+/, ''), data }))
-    // hidden files and what macOS adds when zipping a folder by hand
+    // skip hidden files and those added by macOS
     .filter(({ path }) => !path.split('/').some((part) => part.startsWith('.') || part === '__MACOSX'));
 
-  // a zipped backup folder puts everything one level down
+  // the backup may be inside a folder
   const top = entries[0]?.path.split('/')[0];
   if (entries.length && !Object.hasOwn(FORMATS, top.toLowerCase()) &&
       entries.every(({ path }) => path.startsWith(`${top}/`))) {
@@ -677,7 +665,7 @@ async function readBackup(file, complete) {
       } else if (!FORMATS[folder].extension.test(parts[1]) || !FORMATS[folder].inspect(entry.data)) {
         reason = `not a ${FORMATS[folder].label}`;
       } else {
-        // names the web UI gave stay as they are
+        // keep names that are already valid
         const name = uniqueName(deviceName(parts[1], folder), names[folder]);
         names[folder].add(name);
         path = `${folder}/${name}`;
@@ -697,14 +685,13 @@ async function readBackup(file, complete) {
     restore.push({ path, folder, data: entry.data });
   }
 
-  // what the badge shows and its settings first, then the folders
+  // default files and settings first, then the folders
   const rank = ({ path }) => (KNOWN_ROOT_FILES.includes(path) ? 0 : path.includes('/') ? 2 : 1);
   restore.sort((a, b) => rank(a) - rank(b));
   return { restore, skipped };
 }
 
-// Writes a backup onto the badge, for example after its storage was erased.
-// Files already on the badge stay unless the backup has one with the same path.
+// Writes a backup to the badge, overwriting files with the same path but keeping others.
 function restoreBackup(file) {
   return app.run(async () => {
     const { complete, found } = await listBadge();
@@ -738,7 +725,7 @@ function restoreBackup(file) {
         showBackupProgress(title);
 
         if (complete || folder) {
-          // the old copy keeps its blocks until the new one is complete
+          // a replaced file keeps its blocks until the new one is complete
           if (folder) await app.badge.prepareUpload(folder);
           const info = await app.badge.storage();
           if (blocksFor(data.length, info.block) > Math.max(0, info.free - RESERVED_BLOCKS)) {
@@ -749,7 +736,7 @@ function restoreBackup(file) {
           else await app.badge.upload(folder, path.slice(folder.length + 1), data, onProgress);
           if (folder) forgetPreview(path);
         } else {
-          // older firmware: written in place, the badge removes the old file first
+          // older firmware
           await app.badge.putInRoot(path, data, onProgress);
         }
         restored++;

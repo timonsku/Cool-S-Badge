@@ -11,6 +11,7 @@
 #include "cool_s-pinctrl.dtsi"
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/led/led.h>
 
 
 / {
@@ -40,11 +41,7 @@
 		};
 	};
 
-	/*
-	 * The Pro Micro clones have no divider on the battery. It supplies VDDH,
-	 * which the SAADC reads through its internal VDDH/5 input. On USB, VDDH
-	 * comes from USB instead, see src/battery.c.
-	 */
+	/* Battery voltage, measured as VDDH / 5 */
 	zephyr,user {
 		io-channels = <&adc 0>;
 	};
@@ -58,12 +55,11 @@
 		mcuboot-button0 = &button0;
 		wakeup = &button3;
 		spi = &spi1;
+		led-strip = &led_strip;
 		watchdog0 = &wdt0;
 	};
 	buttons {
-		// label: the schematic name, and where the button is with the badge worn, LEDs facing
-		// out. The codes are the firmware's: 0 top right, 1 top left, 2 bottom right,
-		// 3 bottom left (main.c). The board's left and right were once taken mirrored.
+		// Labels and codes are as seen with the badge worn, LEDs facing out
 		compatible = "gpio-keys";
 		button0: button0 {
 			gpios = <&gpio1 15 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
@@ -86,6 +82,18 @@
 			zephyr,code = <INPUT_KEY_2>;
 		};
 	};
+
+	led_pwr: regulator-led-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "LED Power Enable";
+		enable-gpios = <&gpio0 31 GPIO_ACTIVE_HIGH>;
+	};
+
+	haptic_en: regulator-haptic-en {
+		compatible = "regulator-fixed";
+		regulator-name = "Haptic Enable";
+		enable-gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;
+	};
 };
 
 &adc {
@@ -93,7 +101,6 @@
 	#address-cells = <1>;
 	#size-cells = <0>;
 
-	/* VDDH / 5: up to 1.1 V at 5.5 V, inside the 1.2 V range of gain 1/2 */
 	vddh_channel: channel@0 {
 		reg = <0>;
 		zephyr,gain = "ADC_GAIN_1_2";
@@ -155,6 +162,32 @@
 };
 
 
+/* LED strip */
+&spi1 {
+	compatible = "nordic,nrf-spim";
+	status = "okay";
+	pinctrl-0 = <&spi1_default>;
+	pinctrl-1 = <&spi1_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	led_strip: ws2812@0 {
+		compatible = "worldsemi,ws2812-spi";
+		reg = <0>; /* ignored, but necessary for SPI bindings */
+		/* 3 SPI bits per LED bit */
+		spi-max-frequency = <4000000>;
+		chain-length = <30>;
+		color-mapping = <LED_COLOR_ID_GREEN
+				 LED_COLOR_ID_RED
+				 LED_COLOR_ID_BLUE>;
+		spi-one-frame = <0x70>;
+		spi-zero-frame = <0x40>;
+	};
+};
+
+&qspi {
+	status = "disabled";
+};
+
 &spi2 {
 	compatible = "nordic,nrf-spi";
 	status = "okay";
@@ -172,12 +205,12 @@ zephyr_udc0: &usbd {
 	status = "okay";
 };
 
+/* USB serial port for console, shell and mcumgr */
 #include <../boards/common/usb/cdc_acm_serial.dtsi>
 
 
 // EDITING THESE DOES NOTHING
-// We are using mcuboot (and thus sysbuild) so nRF Connect will force enable partition manager which overrides any partitioning done here
-// See https://academy.nordicsemi.com/courses/nrf-connect-sdk-intermediate/lessons/lesson-8-sysbuild/topic/sysbuild-partition-manager/
+// The Partition Manager overrides them, see pm_static.yml
 
 &flash0 {
 	partitions {

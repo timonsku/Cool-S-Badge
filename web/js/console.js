@@ -1,20 +1,18 @@
-// The badge's console output: its log, printk and Lua's print, over the Nordic UART
-// Service (cool-s-firmware/src/nus_console.c). Shown in the Console tab and under
-// the Code tab's editor.
+// The badge's console output over the Nordic UART Service.
 
 import { app } from './app.js';
 import { $, el, notify } from './dom.js';
 import { NUS_SERVICE } from './smp.js';
 
 const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
-// kept in the page; older output is dropped a line at a time
+// older output is dropped
 const MAX_TEXT = 256 * 1024;
-// the Code tab shows only the end
+// the Code tab only shows the end
 const CODE_TAIL = 8 * 1024;
 
 let text = '';
 let decoder = null;
-// null: not connected, false: the firmware has no console, true: receiving
+// null: not connected, false: not supported, true: receiving
 let receiving = null;
 let characteristic = null;
 let queued = false;
@@ -34,7 +32,7 @@ function append(more) {
   render();
 }
 
-// once per frame, however many notifications arrive
+// limited to once per frame
 function render() {
   if (queued) return;
   queued = true;
@@ -65,8 +63,8 @@ function update() {
   $('#console-clear').disabled = !text;
 }
 
-// During connecting, after the other services, as Android takes one GATT operation at a time.
-// Never fails the connection: the badge works without its console.
+// Call after the other services are connected, as Android only handles one GATT operation at a time.
+// Never throws, the console is optional.
 export async function connectConsole() {
   try {
     await subscribe();
@@ -84,10 +82,10 @@ async function subscribe() {
   const service = await app.smp.device.gatt.getPrimaryService(NUS_SERVICE);
   characteristic = await service.getCharacteristic(NUS_TX);
   decoder = new TextDecoder();
-  // the same object can come back on reconnect, so do not stack listeners
+  // avoid adding the listener twice on a reconnect
   characteristic.removeEventListener('characteristicvaluechanged', onNotification);
   characteristic.addEventListener('characteristicvaluechanged', onNotification);
-  // the badge sends what it kept from before first, so mark where this connection starts
+  // the badge first sends its buffered output
   if (text && !text.endsWith('\n')) append('\n');
   append(`--- connected ${new Date().toLocaleTimeString()} ---\n`);
   await characteristic.startNotifications();
@@ -122,16 +120,16 @@ export function setupConsole() {
   $('#console-clear').addEventListener('click', clear);
   $('#code-console-clear').addEventListener('click', clear);
   $('#console-download').addEventListener('click', download);
-  // the Code tab's output fills in when it is opened
+  // only rendered while open
   $('#code-console-box').addEventListener('toggle', render);
   app.smp.addEventListener('disconnect', disconnected);
   app.addEventListener('change', update);
   update();
 
-  // called when the tab is shown, as hidden output is not kept up to date
+  // called when the tab is shown
   return () => {
     render();
-    // start at the newest line
+    // scroll to the end
     requestAnimationFrame(() => {
       for (const { pre } of views) pre.scrollTop = pre.scrollHeight;
     });

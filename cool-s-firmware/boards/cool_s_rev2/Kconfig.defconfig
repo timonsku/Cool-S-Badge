@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_COOL_S_REV2
+
+# Console, shell and mcumgr over USB
+source "boards/common/usb/Kconfig.cdc_acm_serial.defconfig"
+
+config HW_STACK_PROTECTION
+	default ARCH_HAS_STACK_PROTECTION
+
+endif # BOARD_COOL_S_REV2

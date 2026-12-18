@@ -1,10 +1,7 @@
 /*
  * LED animations written in Lua, see docs/LUA.md for the script API.
- *
- * A script runs in its own low priority thread with its own heap, so a
- * broken or endless script cannot take the badge down. It never touches the
- * LEDs: led.show() hands a frame to the main loop, which picks it up with
- * lua_anim_frame() and renders it like any other picture.
+ * Scripts run in a low priority thread with their own heap. The main loop
+ * displays their frames, see lua_anim_frame().
  */
 #ifndef LUA_ANIM_H
 #define LUA_ANIM_H
@@ -13,45 +10,39 @@
 #include <stddef.h>
 #include <zephyr/drivers/led_strip.h>
 
-/* scripts are parsed on the badge, from a copy in the Lua heap */
+#include "accel.h"
+
+/* limited by the Lua heap */
 #define LUA_SCRIPT_MAX_SIZE (12 * 1024)
 
 /*
- * Stop the running script, if any, then load and start the one at path.
- * Returns once the script compiled (0) or failed to (negative errno); its
- * errors are logged.
+ * Stops the running script and starts the one at path. Returns once it
+ * compiled, or a negative errno.
  */
 int lua_anim_start(const char *path);
 
-/* Stop the running script, if any, and wait until it has. */
+/* Stops the running script and waits for it to end */
 void lua_anim_stop(void);
 
-/* The buttons a script gets: the top two. */
+/* The buttons available to scripts */
 enum lua_button {
 	LUA_BUTTON_LEFT,
 	LUA_BUTTON_RIGHT,
 };
 
-/*
- * A button was pressed or let go. The script's input(button, pressed, seconds)
- * gets it soon after, with how long the button was up or held before, between frames or during sleep(); dropped if no script runs
- * or it has no input(). Safe from any thread, does not block.
- */
+/* Passes a button change to the script's input() */
 void lua_anim_input(enum lua_button button, bool pressed);
 
-/* Copy the latest frame into out (n pixels) if there is a new one. */
+/* Passes an accelerometer event to the script's motion() */
+void lua_anim_motion(enum accel_event event, uint8_t detail);
+
+/* Copies the latest frame into out, false if there is no new one */
 bool lua_anim_frame(struct led_rgb *out, size_t n);
 
-/*
- * Whether a script runs, the path of the last one started and why it
- * failed, "" if it did not. Safe from any thread.
- */
+/* Returns whether a script runs, with the last script's path and its error or "" */
 bool lua_anim_status(char *path, size_t path_len, char *error, size_t error_len);
 
-/*
- * Implemented in main.c: show the Lua mode with the script name from the lua
- * folder, as if picked with the buttons. Called on the SMP thread.
- */
+/* Implemented in main.c, runs a script from the lua folder */
 int display_run_script(const char *name);
 
 #endif

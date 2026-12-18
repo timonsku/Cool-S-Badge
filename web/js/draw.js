@@ -1,4 +1,4 @@
-// Draw pictures and animations on a model of the badge, then upload them.
+// The Draw tab, for drawing pictures and animations
 
 import { app } from './app.js';
 import { $, el, notify, confirmDialog, promptDialog } from './dom.js';
@@ -20,7 +20,7 @@ const MAX_PALETTES = 50;
 const RANDOM_COUNT = 5;
 const MAX_FRAMES = 300;
 const MAX_UNDO = 100;
-// GIF delays are centiseconds, and the badge redraws as fast as a delay of 0 allows
+// frame delays in ms
 const MIN_DELAY = 20;
 const MAX_DELAY = 10000;
 const CELL = 5; // mm, the touch target around each LED; neighbours are 5.4 mm apart or more
@@ -40,12 +40,11 @@ let current = 0;
 let delay = 200;
 let name = 'drawing';
 let color = 0xff0000;
-// Named palettes of up to MAX_CUSTOM colours. `generated` marks one Random filled and nobody has changed since,
-// which Random may then replace without asking.
+// Named palettes of up to MAX_CUSTOM colours. `generated` marks a random one that was not edited.
 let palettes = [];
 let active = 0;
 const palette = () => palettes[active];
-// the palette colour that is selected, which the colour picker then changes, or null
+// the palette colour being edited, or null
 let selectedSlot = null;
 let undoStack = [];
 let redoStack = [];
@@ -54,13 +53,12 @@ let shown = null; // the frame on the badge model, differs from `current` while 
 let painting = false;
 let strokeChanged = false;
 let uploading = false;
-// On unless turned off, which is remembered. Only sends while the Draw tab is open.
+// live preview setting
 let live = true;
 let liveSent = []; // what the badge shows; unknown (undefined) until sent
 let liveSending = false;
 let liveDone = Promise.resolve();
-// While Play runs with live preview on, the badge plays the animation itself from RAM,
-// and no pixels go to it until that preview has ended.
+// The badge is playing the animation itself, so no pixels are sent.
 let badgeHold = false;
 let badgeSession = null; // resolves to whether the badge got the preview
 let badgeEnded = Promise.resolve();
@@ -96,11 +94,11 @@ function save() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ frames, delay, name, color }));
   } catch {
-    // private browsing or full storage: the drawing just won't survive a reload
+    // storage is full or blocked
   }
 }
 
-// Opens a PNG or GIF from the badge for drawing, as the badge shows it. Undo brings the previous drawing back.
+// Opens a PNG or GIF from the badge. Can be undone.
 export async function editImage(folder, file) {
   $('#tab-draw').click();
   let data = null;
@@ -124,7 +122,7 @@ export async function editImage(folder, file) {
   current = 0;
   name = file.replace(/\.(png|gif)$/i, '');
   $('#draw-name').value = name;
-  // one speed for the whole animation: the one most frames have
+  // use the most common delay for the whole animation
   if (folder === 'gif') {
     const counts = new Map();
     for (const value of picture.delays) counts.set(value, (counts.get(value) ?? 0) + 1);
@@ -162,7 +160,7 @@ function restore(from, to) {
   changed(true);
 }
 
-// edits always apply to the frame being edited, so playback stops first
+// edits apply to the current frame, so stop playback first
 function edit(change, structure = false) {
   stop();
   remember();
@@ -186,7 +184,7 @@ function buildStage() {
   svg.setAttribute('viewBox', `${VIEW.x} ${VIEW.y} ${VIEW.width} ${VIEW.height}`);
   $('#draw-stage').style.aspectRatio = `${VIEW.width} / ${VIEW.height}`;
 
-  // the badge's outline: a stroke can start anywhere on it, around it the page scrolls
+  // strokes can start anywhere on the badge
   const area = document.createElementNS(SVG_NS, 'path');
   area.setAttribute('class', 'badge-area');
   area.setAttribute('d', OUTER);
@@ -207,8 +205,7 @@ function buildStage() {
     cells.push(cell);
   });
 
-  // Touches on the badge draw, touches beside it scroll the page. touch-action on the badge
-  // says the same, but not every browser honours it on SVG shapes.
+  // Only touches on the badge draw, others scroll. Not every browser supports touch-action on SVG shapes.
   svg.addEventListener('touchstart', (event) => {
     if (onBadge(event.target)) event.preventDefault();
   }, { passive: false });
@@ -284,14 +281,14 @@ function paint(index) {
   queueRender();
 }
 
-// from the frame on the model, which is the one playing while Play runs
+// from the frame shown, also during playback
 function pickColor(index) {
   setPicking(false);
   selectedSlot = null;
   setColor(frames[shown ?? current][index]);
 }
 
-// The pipette picks up the next LED touched instead of painting it.
+// The next LED touched is picked instead of painted.
 let picking = false;
 
 function setPicking(on) {
@@ -310,8 +307,7 @@ function queueRender() {
   });
 }
 
-// The case is frosted plastic: each LED is a soft patch of light on it,
-// brightest in the middle, where a bright LED washes out towards white.
+// Draws each LED as a soft patch of light, as seen through the frosted case.
 function renderStage() {
   const canvas = $('#draw-glow');
   const box = canvas.getBoundingClientRect();
@@ -321,7 +317,7 @@ function renderStage() {
   canvas.height = Math.round(box.height * ratio);
 
   const ctx = canvas.getContext('2d');
-  // the same fit as the SVG's xMidYMid meet, so the rectangles line up
+  // same scaling as the SVG's xMidYMid meet
   const scale = Math.min(canvas.width / VIEW.width, canvas.height / VIEW.height);
   const offsetX = (canvas.width - VIEW.width * scale) / 2 - VIEW.x * scale;
   const offsetY = (canvas.height - VIEW.height * scale) / 2 - VIEW.y * scale;
@@ -332,7 +328,7 @@ function renderStage() {
   ctx.fillStyle = '#25282e';
   for (const [x, y] of BUTTONS) ctx.fillRect(x - 1.6, y - 3, 3.2, 6);
 
-  // the lines of the S are everything between the outer edge and the inside
+  // the lines of the S
   ctx.fillStyle = LINES;
   ctx.fill(outer);
   ctx.fillStyle = CASE;
@@ -353,7 +349,7 @@ function renderStage() {
     const c = frame[i];
     const peak = Math.max(c >> 16, (c >> 8) & 0xff, c & 0xff);
     if (!peak) return;
-    // light adds to the case: a dim colour is the full colour, fainter
+    // dim colours are drawn as transparent full colours
     const strength = peak / 255;
     const r = Math.round(((c >> 16) * 255) / peak);
     const g = Math.round((((c >> 8) & 0xff) * 255) / peak);
@@ -385,13 +381,12 @@ function renderStage() {
 
 // live preview
 
-// not from other tabs: connecting or uploading there must not put the drawing on the badge
+// only while the Draw tab is open
 function liveAvailable() {
   return app.ready && !app.busy && !$('#panel-draw').hidden;
 }
 
-// Sends the pixels that differ from what the badge shows, one at a time, and
-// always towards the newest state, so fast painting or playback never queues up.
+// Sends changed pixels one at a time, always from the newest state, so nothing queues up.
 function syncLive() {
   if (!live || liveSending || badgeHold) return;
   liveSending = true;
@@ -474,7 +469,7 @@ function markFrames() {
     else button.removeAttribute('aria-current');
     button.classList.toggle('showing', playing !== null && i === active);
   });
-  // scroll the strip only; scrollIntoView would also move the page while playing
+  // scrollIntoView would also scroll the page
   const list = $('#draw-frames');
   const selected = list.children[playing !== null ? active : current];
   if (!selected) return;
@@ -484,13 +479,13 @@ function markFrames() {
   else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
 }
 
-// Sending each frame's pixels is too slow for animations, so the badge gets the GIF.
+// The badge plays the animation as a GIF, as sending pixels would be too slow.
 function startBadgePreview() {
   const data = encodeGif(frames, delay / 10);
   const ended = badgeEnded;
   badgeHold = true;
   badgeSession = (async () => {
-    // the previous preview's end and any pixels on their way go first
+    // wait for the previous preview and pending pixels
     await ended;
     await liveDone;
     if (data.length > PREVIEW_MAX) {
@@ -515,7 +510,7 @@ function endBadgePreview() {
     .then((started) => (started && app.smp.connected ? app.badge.endPreview() : null))
     .catch(() => {})
     .then(() => {
-      // unless Play was pressed again meanwhile, go back to sending the edited frame
+      // unless playback was started again
       if (badgeSession) return;
       badgeHold = false;
       liveSent = [];
@@ -611,7 +606,7 @@ function savePalettes() {
     localStorage.setItem(PALETTES_KEY, JSON.stringify({ palettes, active }));
     localStorage.removeItem(OLD_CUSTOM_KEY);
   } catch {
-    // the palettes just won't survive a reload
+    // storage is full or blocked
   }
 }
 
@@ -622,13 +617,13 @@ function paletteChanged(scheme = '') {
   buildCustom();
 }
 
-// Paints with a palette colour; the colour picker then changes that slot.
+// Selects a palette colour for painting and editing.
 function selectSlot(slot) {
   selectedSlot = slot;
   setColor(palette().colors[slot]);
 }
 
-// The paint colour, and the selected palette colour with it, change as the picker moves.
+// The selected palette colour changes with the paint colour.
 async function changeColor() {
   const slot = selectedSlot;
   const live = (value) => {
@@ -662,7 +657,7 @@ async function addCustom() {
 
 async function randomizePalette() {
   const current = palette();
-  // a palette picked by hand is not thrown away without asking
+  // ask before replacing a palette that was edited by hand
   if (current.colors.length && !current.generated &&
       !(await confirmDialog(`Replace the colors of ${current.name}?`,
         'Random fills this palette with new colors. To keep these, make a new palette first.', 'Replace'))) return;
@@ -746,7 +741,7 @@ function buildCustom() {
   select.value = String(active);
   $('#palette-new').disabled = palettes.length >= MAX_PALETTES;
   $('#draw-custom-clear').hidden = !colors.length;
-  // the only palette, empty, has nothing to delete
+  // nothing to delete if the only palette is empty
   $('#palette-delete').hidden = palettes.length === 1 && !colors.length;
   setColor(color);
 }
@@ -772,7 +767,7 @@ async function upload() {
   stop();
   const { folder, filename, data } = await encode();
   uploading = true;
-  // the upload shows the drawing as a preview, which the end of a playing one must not stop
+  // ending the preview later would stop the one shown by the upload
   await badgeEnded;
   await liveDone;
   update();
@@ -888,7 +883,7 @@ export function setupDraw() {
     if (Number.isFinite(value) && value > 0) delay = clampDelay(value);
     delayInput.value = delay;
     save();
-    // the badge has the old timing, so start over
+    // restart with the new timing
     if (playing !== null) {
       stop();
       play();
@@ -921,7 +916,7 @@ export function setupDraw() {
   try {
     live = localStorage.getItem(LIVE_KEY) !== 'off';
   } catch {
-    // storage blocked: on
+    // storage is blocked, default to on
   }
   $('#draw-live').checked = live;
   $('#draw-live').addEventListener('change', ({ target }) => {
@@ -929,19 +924,19 @@ export function setupDraw() {
     try {
       localStorage.setItem(LIVE_KEY, target.checked ? 'on' : 'off');
     } catch {
-      // not remembered
+      // storage is blocked
     }
   });
-  // after a reconnect the badge shows its own files again
+  // the badge no longer shows the drawing
   app.smp.addEventListener('disconnect', () => { liveSent = []; });
 
   app.addEventListener('change', update);
   update();
 
   return () => {
-    // the tab was hidden, so the canvas had no size
+    // the canvas had no size while the tab was hidden
     queueRender();
-    // the badge has shown other things meanwhile: send the whole frame again
+    // the badge may show something else by now, so send everything again
     liveSent = [];
     syncLive();
   };

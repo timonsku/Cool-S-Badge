@@ -1,8 +1,5 @@
-// Lets the installed app work without a network
-// Requests go to the network first, so a new version of the site is used as
-// soon as it can be fetched, and the cached copy is used only when offline. The release named in
-// firmware/manifest.json is kept too, so the app can update a badge offline. Only that one
-// release is kept, and neither the development build nor older releases are stored.
+// Lets the app work offline. Requests go to the network first and fall back to the cache.
+// The latest firmware release is cached too, so badges can be updated offline.
 
 const CACHE = 'cool-s-badge';
 const scoped = (path) => new URL(path, registration.scope).pathname;
@@ -13,7 +10,7 @@ const cacheable = (request) => {
     !url.pathname.startsWith(scoped('firmware/latest/'));
 };
 
-// Keeps the release the manifest names, and only that one.
+// Caches the latest release and removes older ones.
 async function keepRelease(manifest) {
   const file = manifest?.release?.file;
   if (!file) return;
@@ -33,12 +30,12 @@ async function refreshRelease() {
     await (await caches.open(CACHE)).put(response.url, response.clone());
     await keepRelease(await response.json());
   } catch {
-    // offline, so the copy from before stays
+    // offline, keep the cached release
   }
 }
 
 self.addEventListener('install', (event) => {
-  // the page sends what it loaded, see main.js; these it may not have needed yet
+  // the page sends the other files it loaded, see main.js
   const start = ['./', 'index.html', 'menu.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(start)).then(refreshRelease).then(() => self.skipWaiting()));
 });
@@ -52,7 +49,7 @@ async function fromNetwork(event) {
     const response = await fetch(request);
     if (response.ok) {
       await cache.put(request, response.clone());
-      // a new release replaces the stored one, in the background
+      // update the cached release in the background
       if (new URL(request.url).pathname === scoped('firmware/manifest.json')) {
         event.waitUntil(response.clone().json().then(keepRelease).catch(() => {}));
       }
@@ -61,7 +58,7 @@ async function fromNetwork(event) {
   } catch (error) {
     const cached = await cache.match(request, { ignoreSearch: true });
     if (cached) return cached;
-    // pages opened offline at another address of the site get the app
+    // open the app for any address when offline
     if (request.mode === 'navigate') {
       const page = await cache.match('index.html');
       if (page) return page;
@@ -74,7 +71,7 @@ self.addEventListener('fetch', (event) => {
   if (cacheable(event.request)) event.respondWith(fromNetwork(event));
 });
 
-// The files the page loaded before this worker took over, so the first visit already works offline.
+// Caches the files loaded before this worker took over.
 self.addEventListener('message', (event) => {
   if (event.data?.type !== 'cache' || !Array.isArray(event.data.urls)) return;
   const urls = event.data.urls.filter((url) => cacheable(new Request(url)));
@@ -83,7 +80,7 @@ self.addEventListener('message', (event) => {
     try {
       await cache.add(url);
     } catch {
-      // one missing file does not stop the others
+      // ignore missing files
     }
   }))));
 });

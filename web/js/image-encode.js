@@ -1,5 +1,4 @@
-// Encoders for one-row images, the shape the badge firmware reads.
-// Pixels are 0xRRGGBB numbers.
+// Encoders for one-row images. Pixels are 0xRRGGBB numbers.
 
 const BLACK = 0;
 
@@ -141,8 +140,7 @@ function subBlocks(out, data) {
   out.u8(0);
 }
 
-// Black comes first: the firmware blanks pixels that match the background
-// colour (index 0), which must not change any other colour.
+// Black has to be index 0 (the background), as the firmware blanks pixels of that colour.
 function palette(colors) {
   const list = [BLACK, ...[...new Set(colors)].filter((color) => color !== BLACK)];
   let bits = 1;
@@ -154,11 +152,11 @@ function writeTable(out, { list, bits }) {
   for (let i = 0; i < 1 << bits; i++) out.rgb(list[i] ?? BLACK);
 }
 
-// frames: arrays of pixels, all the same length. delay: centiseconds, one for all frames or a list.
+// delay is in centiseconds, one for all frames or a list
 export function encodeGif(frames, delay) {
   const width = frames[0].length;
   const all = palette(frames.flat());
-  // more than 256 colours: every frame brings its own table instead
+  // with more than 256 colours every frame has its own palette
   const global = all.list.length <= 256 ? all : null;
 
   const out = new ByteWriter();
@@ -168,7 +166,7 @@ export function encodeGif(frames, delay) {
   out.u8(global ? 0x80 | ((global.bits - 1) << 4) | (global.bits - 1) : 0, 0, 0);
   if (global) writeTable(out, global);
 
-  // loop forever (the badge loops anyway, browsers need this)
+  // loop forever, for browsers
   out.u8(0x21, 0xff, 11);
   out.ascii('NETSCAPE2.0');
   out.u8(3, 1, 0, 0, 0);

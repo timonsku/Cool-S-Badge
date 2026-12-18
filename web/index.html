@@ -28,7 +28,7 @@
     </div>
   </header>
 
-  <!-- shown once the header's connection has scrolled away; the header's label is the one announced -->
+  <!-- compact copy of the connection controls, shown once the header has scrolled away -->
   <div id="topbar" class="topbar" inert>
     <div class="topbar-inner">
       <img src="favicon.svg" alt="" width="28" height="28">
@@ -44,7 +44,7 @@
   <main>
     <p id="browser-warning" class="banner" hidden></p>
     <noscript><p class="banner">This page needs JavaScript.</p></noscript>
-    <!-- while the connected badge runs older firmware than the latest release, see update.js -->
+    <!-- a newer firmware release is available -->
     <div id="fw-available" class="banner info fw-available" role="status" hidden>
       <p id="fw-available-text"></p>
       <div class="row">
@@ -53,7 +53,7 @@
       </div>
     </div>
 
-    <!-- in place of the tabs when they do not fit, see main.js -->
+    <!-- replaces the tabs when they do not fit -->
     <select id="main-tabs-menu" class="tabs-menu" aria-label="Section" hidden></select>
     <div id="main-tabs" class="tabs" role="tablist" aria-label="Sections">
       <button id="tab-media" type="button" role="tab" aria-selected="true" aria-controls="panel-media">Media</button>
@@ -65,7 +65,7 @@
     </div>
 
     <div id="panels" class="panels">
-    <!-- over the tabs while no badge is connected, see main.js -->
+    <!-- covers the tabs while no badge is connected -->
     <div id="offline" class="offline" hidden>
       <div class="offline-card" role="region" aria-labelledby="offline-status">
         <strong id="offline-status" class="connection-label">Not connected</strong>
@@ -305,6 +305,11 @@
         to also choose what it starts with and rename it.
       </div>
 
+      <h2>Badge</h2>
+      <dl class="details">
+        <dt>Hardware</dt><dd id="settings-board">–</dd>
+      </dl>
+
       <h2><label for="settings-brightness">Brightness</label></h2>
       <div class="slider">
         <input id="settings-brightness" type="range" min="0" max="100" step="1" value="30" disabled
@@ -335,10 +340,19 @@
         <button id="settings-name-reset" type="button" disabled>Use the default</button>
       </form>
       <p id="settings-name-hint" class="hint" aria-live="polite"></p>
+
+      <div id="settings-motion" hidden>
+        <h2>Motion</h2>
+        <p class="hint">
+          How the accelerometer tells taps, turns, jolts and falls, the events Lua scripts get in motion().
+          The badge changes right away and saves them a few seconds after you stop.
+        </p>
+        <div id="settings-accel" class="accel-settings"></div>
+        <button id="settings-accel-reset" type="button" disabled>Use the defaults</button>
+      </div>
     </section>
 
     <section id="panel-firmware" class="board" role="tabpanel" aria-labelledby="tab-firmware" hidden>
-      <!-- the release and a running update first, whichever install started it -->
       <div id="fw-upgrade" class="banner info" hidden>
         <p id="fw-upgrade-text"></p>
         <div class="row">
@@ -355,6 +369,14 @@
           <li>The update then continues by itself. You do not need to do anything here.</li>
         </ol>
         <p id="press-countdown" class="press-countdown" aria-live="off"></p>
+      </div>
+      <div id="loader-prompt" class="press-prompt" role="alert" hidden>
+        <h3>Choose the badge's update mode</h3>
+        <p>The badge now waits in update mode, which shows up as a device of its own, <strong>LED_BLE_UPDATE</strong>.
+          Choose it once, and this page finds it by itself from then on.</p>
+        <div class="row">
+          <button id="loader-choose" type="button" class="primary">Choose LED_BLE_UPDATE</button>
+        </div>
       </div>
       <div class="progress">
         <p id="update-status" class="status" role="status"></p>

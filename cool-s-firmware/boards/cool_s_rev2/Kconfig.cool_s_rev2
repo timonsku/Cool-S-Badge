@@ -1,0 +1,5 @@
+# Cool S badge rev2: nRF54LM20A, nPM1300 PMIC, LIS2DW12 accelerometer
+# SPDX-License-Identifier: Apache-2.0
+
+config BOARD_COOL_S_REV2
+	select SOC_NRF54LM20A_CPUAPP if BOARD_COOL_S_REV2_NRF54LM20A_CPUAPP

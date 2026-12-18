@@ -1,5 +1,4 @@
-// Just enough ZIP for media backups: writes stored entries, reads stored and deflated ones,
-// so a backup that was unpacked and zipped again with the operating system's tools still works.
+// A minimal ZIP reader and writer for backups. Writes stored entries, reads stored and deflated ones.
 
 const LOCAL = 0x04034b50;
 const CENTRAL = 0x02014b50;
@@ -27,7 +26,7 @@ function dosDateTime(date) {
   return { time, day };
 }
 
-// entries: [{ path, data }], folders are implied by the paths
+// entries: [{ path, data }]
 export function createZip(entries, date = new Date()) {
   const encoder = new TextEncoder();
   const { time, day } = dosDateTime(date);
@@ -86,13 +85,13 @@ async function inflate(data) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-// Returns [{ path, data }] for the files, leaving out folders. Entries larger than maxSize throw.
+// Returns the files as [{ path, data }]. Throws if one is larger than maxSize.
 export async function readZip(buffer, maxSize) {
   const bytes = new Uint8Array(buffer);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const invalid = () => new Error('This is not a valid ZIP file.');
 
-  // the end record sits at the very end, behind a comment of up to 64 KB
+  // the end record is followed by a comment of up to 64 KB
   let end = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 0xffff); i--) {
     if (view.getUint32(i, true) === END) {
@@ -119,7 +118,6 @@ export async function readZip(buffer, maxSize) {
     const extraLength = view.getUint16(pos + 30, true);
     const commentLength = view.getUint16(pos + 32, true);
     const localOffset = view.getUint32(pos + 42, true);
-    // old tools without the UTF-8 flag mostly still wrote ASCII names
     const path = decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLength));
     pos += 46 + nameLength + extraLength + commentLength;
 

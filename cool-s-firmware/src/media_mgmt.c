@@ -1,9 +1,6 @@
 /*
- * SMP command group for the media folders on littlefs.
- *
- * The stock MCUmgr file system group can only upload, download and stat a file
- * whose path is already known. This group adds what a file manager also needs.
- * File contents still travel through the stock group.
+ * SMP command group for the media folders, settings and battery, on top of the
+ * stock file system group.
  *
  * Group 64, "dir" is always "gif", "png" or "lua":
  *
@@ -21,8 +18,9 @@
  *   9 read   {}                   {running, path, error}  the last script started, error ""
  *                                     unless it failed
  *  10 write  {}                   {}  restart and erase all storage, settings included
- *  11 read   {}                   {brightness, name, default, max, default_file, path_max}
- *  12 write  {brightness?, name?, default_file?}  {}
+ *  11 read   {}                   {brightness, name, default, max, default_file, path_max,
+ *                                     accel?, accel_rate?}
+ *  12 write  {brightness?, name?, default_file?, accel?}  {}
  *                                     any of them, see badge_settings.h
  *  13 read   {}                   {usb, mv?, percent?}  the battery, see battery.h; mv and
  *                                     percent only off USB, once there is a reading
@@ -30,26 +28,13 @@
  *  15 write  {path}               {}  delete a file, or a folder once it is empty
  *  16 write  {from, to}           {}  rename or move a file or folder; to must not exist
  *
- * brightness is in percent, name is what follows "LED_BLE_" in its Bluetooth
- * name, "" for default, the name used then, and max the longest name. A new
- * name is advertised after the next disconnect. default_file is the file the
- * badge starts with, a path below the root ("png/cat.png") of at most
- * path_max bytes, or "" for the first file it has. Only a file directly in
- * png, gif or lua is shown. The badge copes with it missing, and it follows
- * the file through 4, 15 and 16. Up to v0.9 there were boot and default_png,
- * default_gif, default_lua instead: the mode it started in and the file of
- * each mode.
+ * brightness is in percent, name is the Bluetooth name after "LED_BLE_" and
+ * accel as in accel.h. name and accel reset to their default if empty.
+ * default_file is relative to the root, "" for the first file there is.
+ * 6, 7 and 14 to 16 take a full path such as "/lfs1/settings.cbor". Hidden
+ * files are neither listed nor accepted.
  *
- * 6, 7 and 14 to 16 take a full path such as "/lfs1/settings.cbor", for
- * backups and for managing the whole file system. Names starting with "."
- * (temporary files) are neither listed nor accepted.
- *
- * An upload is: 2, stock file upload to UPLOAD_PATH, 3 or 7. A file in a media
- * folder is therefore always complete, even if the connection drops.
- *
- * A preview is never written to flash, see preview.h. It plays once its last
- * piece has arrived, until the next one, a live drawing or a button press.
-*
+ * To upload a file, use 2, a stock file upload to UPLOAD_PATH, then 3 or 7.
  */
 
 #include <errno.h>
@@ -85,7 +70,7 @@ struct media_req {
 	uint32_t size;
 };
 
-/* Too big for the stack. Handlers all run on the single SMP work queue. */
+/* too large for the stack */
 static struct fs_dirent entry;
 
 static int to_mgmt_err(int rc)
@@ -105,7 +90,7 @@ static int to_mgmt_err(int rc)
 	}
 }
 
-/* Builds the folder or file path, refusing anything outside the media folders. */
+/* builds the path, refusing anything outside the media folders */
 static int decode_req(struct smp_streamer *ctxt, struct media_req *req, bool with_name)
 {
 	struct zcbor_string dir = { 0 };
@@ -149,7 +134,7 @@ static int decode_req(struct smp_streamer *ctxt, struct media_req *req, bool wit
 	return MGMT_ERR_EOK;
 }
 
-/* A path at or below the mount point, without hidden or empty parts, into out. */
+/* checks that the path is below the mount point without hidden or empty parts */
 static int check_path(const struct zcbor_string *path, char *out, size_t size, bool root_ok)
 {
 	const size_t mount_len = sizeof(MOUNT_POINT) - 1;
@@ -177,7 +162,7 @@ static int check_path(const struct zcbor_string *path, char *out, size_t size, b
 	return MGMT_ERR_EOK;
 }
 
-/* {path, skip/size}: a path at or below the mount point, without hidden or empty parts */
+/* {path, skip/size} */
 static int decode_path_req(struct smp_streamer *ctxt, struct media_req *req, bool root_ok)
 {
 	struct zcbor_string path = { 0 };
@@ -198,16 +183,13 @@ static int decode_path_req(struct smp_streamer *ctxt, struct media_req *req, boo
 	return check_path(&path, req->path, sizeof(req->path), root_ok);
 }
 
-/* the path below the mount point, as the settings name files */
+/* path relative to the mount point */
 static const char *relative(const char *path)
 {
 	return &path[sizeof(MOUNT_POINT)];
 }
 
-/*
- * Moves from to to (a file or folder), the settings' defaults with it. A file
- * that is playing is closed first. to NULL deletes from instead.
- */
+/* Moves a file or folder and updates the settings, deletes from if to is NULL */
 static int move_path(const char *from, const char *to)
 {
 	display_files_lock(from);
@@ -219,10 +201,8 @@ static int move_path(const char *from, const char *to)
 	return rc;
 }
 
-/* replaces to with the finished upload */
 static int commit_upload(const char *to)
 {
-	/* a GIF playing from to would read the new file's blocks halfway */
 	display_files_lock(to);
 	int rc = fs_rename(UPLOAD_PATH, to);
 	display_files_unlock();
@@ -240,7 +220,7 @@ static int media_info(struct smp_streamer *ctxt)
 		return to_mgmt_err(rc);
 	}
 
-	/* littlefs may count shared blocks twice, which would wrap f_bfree */
+	/* littlefs may count blocks twice, so f_bfree could be wrapped */
 	if (st.f_bfree > st.f_blocks) {
 		st.f_bfree = 0;
 	}
@@ -285,7 +265,6 @@ static int media_list(struct smp_streamer *ctxt)
 		(void)fs_closedir(&dir);
 	}
 
-	/* a folder that was never uploaded to is just empty */
 	if (rc && rc != -ENOENT) {
 		return to_mgmt_err(rc);
 	}
@@ -335,7 +314,7 @@ static int media_commit(struct smp_streamer *ctxt)
 		return to_mgmt_err(rc);
 	}
 
-	/* the stock group ignores errors on close, which is where a full disk shows up */
+	/* detects a full disk, the stock group ignores errors on close */
 	if (entry.size != req.size) {
 		return MGMT_ERR_EBADSTATE;
 	}
@@ -407,7 +386,7 @@ static int media_put(struct smp_streamer *ctxt)
 		return MGMT_ERR_EBADSTATE;
 	}
 
-	/* each folder on the way, the mount point itself always exists */
+	/* create missing parent folders */
 	for (char *s = &req.path[sizeof(MOUNT_POINT)]; (s = strchr(s, '/')) != NULL; s++) {
 		*s = '\0';
 		rc = fs_mkdir(req.path);
@@ -417,7 +396,6 @@ static int media_put(struct smp_streamer *ctxt)
 		}
 	}
 
-	/* a folder of that name stays */
 	rc = fs_stat(req.path, &entry);
 	if (rc == 0 && entry.type == FS_DIR_ENTRY_DIR) {
 		return MGMT_ERR_EBADSTATE;
@@ -442,7 +420,6 @@ static int media_mkdir(struct smp_streamer *ctxt)
 	return rc ? rc : to_mgmt_err(fs_mkdir(req.path));
 }
 
-/* a file, or a folder once it is empty */
 static int media_remove(struct smp_streamer *ctxt)
 {
 	struct media_req req;
@@ -471,11 +448,11 @@ static int media_rename(struct smp_streamer *ctxt)
 	}
 
 	size_t from_len = strlen(from);
-	/* a folder into itself would cut it off from the rest */
+	/* a folder cannot be moved into itself */
 	if (strncmp(to, from, from_len) == 0 && (to[from_len] == '/' || to[from_len] == '\0')) {
 		return MGMT_ERR_EINVAL;
 	}
-	/* littlefs would replace a file there without asking */
+	/* littlefs would silently overwrite an existing file */
 	int rc = fs_stat(to, &entry);
 	if (rc == 0) {
 		return MGMT_ERR_EBADSTATE;
@@ -551,11 +528,8 @@ static int media_script_status(struct smp_streamer *ctxt)
 static int media_format(struct smp_streamer *ctxt)
 {
 	ARG_UNUSED(ctxt);
-	/*
-	 * The restart would roll an update on trial back, and the old firmware
-	 * would leave the request waiting for some later restart.
-	 */
-	if (!boot_is_img_confirmed()) {
+	/* The restart would revert an update that is still on trial */
+	if (!IS_ENABLED(CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER) && !boot_is_img_confirmed()) {
 		return MGMT_ERR_EBUSY;
 	}
 	storage_format_request();
@@ -578,6 +552,11 @@ static int media_settings(struct smp_streamer *ctxt)
 	     zcbor_tstr_put_lit(zse, "default_file") &&
 	     zcbor_tstr_put_term(zse, s.default_file, sizeof(s.default_file)) &&
 	     zcbor_tstr_put_lit(zse, "path_max") && zcbor_uint32_put(zse, BADGE_PATH_MAX);
+#ifdef CONFIG_BADGE_ACCEL
+	ok = ok && zcbor_tstr_put_lit(zse, "accel") &&
+	     zcbor_bstr_encode_ptr(zse, (const char *)s.accel, sizeof(s.accel)) &&
+	     zcbor_tstr_put_lit(zse, "accel_rate") && zcbor_uint32_put(zse, accel_rate());
+#endif
 
 	return MGMT_RETURN_CHECK(ok);
 }
@@ -586,6 +565,7 @@ static int media_settings_set(struct smp_streamer *ctxt)
 {
 	struct zcbor_string name = { 0 };
 	struct zcbor_string file = { 0 };
+	struct zcbor_string accel = { 0 };
 	uint32_t brightness = 0;
 	size_t decoded;
 
@@ -593,15 +573,22 @@ static int media_settings_set(struct smp_streamer *ctxt)
 		ZCBOR_MAP_DECODE_KEY_DECODER("brightness", zcbor_uint32_decode, &brightness),
 		ZCBOR_MAP_DECODE_KEY_DECODER("name", zcbor_tstr_decode, &name),
 		ZCBOR_MAP_DECODE_KEY_DECODER("default_file", zcbor_tstr_decode, &file),
+		ZCBOR_MAP_DECODE_KEY_DECODER("accel", zcbor_bstr_decode, &accel),
 	};
 
 	if (zcbor_map_decode_bulk(ctxt->reader->zs, fields, ARRAY_SIZE(fields), &decoded)) {
 		return MGMT_ERR_EINVAL;
 	}
-	/* all checked before any is changed */
+	/* check everything before changing anything */
 	if ((fields[0].found && brightness > 100) ||
 	    (fields[1].found && !badge_name_valid(name.value, name.len)) ||
 	    (fields[2].found && !badge_path_valid(file.value, file.len))) {
+		return MGMT_ERR_EINVAL;
+	}
+	if (fields[3].found && !IS_ENABLED(CONFIG_BADGE_ACCEL)) {
+		return MGMT_ERR_ENOTSUP;
+	}
+	if (fields[3].found && !badge_accel_valid(accel.value, accel.len)) {
 		return MGMT_ERR_EINVAL;
 	}
 	if (fields[0].found) {
@@ -612,6 +599,9 @@ static int media_settings_set(struct smp_streamer *ctxt)
 	}
 	if (fields[2].found) {
 		badge_settings_set_default(file.value, file.len);
+	}
+	if (fields[3].found) {
+		badge_settings_set_accel(accel.value, accel.len);
 	}
 
 	return MGMT_ERR_EOK;
@@ -625,9 +615,12 @@ static int media_battery(struct smp_streamer *ctxt)
 
 	battery_get(&battery);
 	ok = zcbor_tstr_put_lit(zse, "usb") && zcbor_bool_put(zse, battery.usb);
-	if (!battery.usb && battery.valid) {
+	if (battery.valid) {
 		ok = ok && zcbor_tstr_put_lit(zse, "mv") && zcbor_uint32_put(zse, battery.mv) &&
 		     zcbor_tstr_put_lit(zse, "percent") && zcbor_uint32_put(zse, battery.percent);
+	}
+	if (battery.valid && battery.usb) {
+		ok = ok && zcbor_tstr_put_lit(zse, "charging") && zcbor_bool_put(zse, battery.charging);
 	}
 
 	return MGMT_RETURN_CHECK(ok);

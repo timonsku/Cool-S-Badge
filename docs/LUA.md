@@ -130,6 +130,59 @@ end
 Pressing both top buttons together still shows the battery, and holding them turns the badge off; the script gets
 those presses too. See `snake.lua`, whose top buttons set its speed.
 
+## Motion
+
+| Function | What it does |
+| --- | --- |
+| `accel()` | The acceleration in g along the badge's x, y and z axes, gravity included, as in `local x, y, z = accel()`. As the badge is worn, x points right, y up and z out of the front. Hanging upright y is about 1, lying face up z is about 1. It returns `nil` on a badge without an accelerometer (rev1), so check it with `local x = accel(); if x then ... end`. |
+
+The accelerometer also notices taps, falls and turns by itself. Define `motion(event, detail)` and the badge calls it
+for each one, like `input()` for the buttons. It runs between frames and during `sleep()` as well.
+
+| `event` | `detail` | When |
+| --- | --- | --- |
+| `'tap'` | `'x'`, `'y'` or `'z'` | The badge was tapped. The axis is the direction of the tap, `'z'` is a tap on the front or back. |
+| `'double_tap'` | `'x'`, `'y'` or `'z'` | A second tap within about half a second. The first one also came as `'tap'`. |
+| `'orientation'` | `'top'`, `'bottom'`, `'left'`, `'right'`, `'front'` or `'back'` | Another side of the badge faces up: `'top'` hanging upright, `'bottom'` upside down, `'front'` lying face up, `'back'` face down. |
+| `'jolt'` | | The acceleration changed suddenly: a bump, a step, a shake. At most 5 a second. |
+| `'still'` | | No jolt for about 5 seconds. |
+| `'moving'` | | The first jolt after `'still'`. |
+| `'freefall'` | | The badge is falling. |
+
+How hard a tap has to be, how far the badge has to turn and the other thresholds are under Motion in the web
+UI's Settings tab.
+
+When a script starts, `motion()` first gets the current `'orientation'` and `'moving'` or `'still'`. On rev1, which has
+no accelerometer, it is never called.
+
+```lua
+local flash = 0
+
+function motion(event, detail)
+  if event == 'tap' then flash = 1 end
+end
+
+function frame(t, dt)
+  led.fill(dim(WHITE, flash))   -- every tap flashes the badge white
+  flash = flash * 0.9
+end
+```
+
+The accelerometer can also feel sound, as long as it is loud enough to shake the badge a little: bass from a
+speaker nearby, or music through a table the badge lies on. Voices and quiet music are lost in the sensor's noise.
+
+| Function | What it does |
+| --- | --- |
+| `sound()` | How much the badge shakes above 30 Hz, in mg (thousandths of g) RMS since the last call, or `nil` without an accelerometer. With nothing playing it reads a few mg of sensor noise, so compare against what it reads in quiet. |
+
+The first call starts listening, which goes on until the script ends. While listening the accelerometer measures 1600
+times a second instead of 400, so it uses a little more power, and taps need to be a bit crisper: the longest tap and
+the quiet time after one can only be a quarter as long.
+
+See `tilt_rainbow.lua`, whose diagonal rainbow rolls downhill as the badge is tilted, `taps.lua` and `sound.lua`, a
+meter that prints the quiet level and the loudest it felt to the USB console every second. The editor's Open menu
+lists them only while a rev2 badge is connected.
+
 ## Lua functions
 
 The base library, `math` (including `math.random`) and `table` are available. Left out to fit the limited flash: `string`, `io`, `os`, `coroutine`, `utf8`, `debug`, `require`, `load`,

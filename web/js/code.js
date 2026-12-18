@@ -1,5 +1,4 @@
-// The Code tab: a small editor for Lua animation scripts (docs/LUA.md), with
-// syntax colouring, upload and run on the badge, and the badge's error messages.
+// The Code tab, an editor for Lua scripts
 
 import { app } from './app.js';
 import { $, el, notify, confirmDialog } from './dom.js';
@@ -8,11 +7,11 @@ import { uploadFiles, filesOn, canUpload } from './media.js';
 
 const STORAGE_KEY = 'cool-s-script';
 const INDENT = '  ';
-// how long a script gets to fail before the editor asks the badge how it went
+// time for a script to fail before checking its status
 const SETTLE_MS = 1500;
 const POLL_MS = 3000;
 
-// In web/examples, shipped with the page.
+// files in web/examples
 const EXAMPLES = [
   ['rainbow.lua', 'Rainbow along the chain'],
   ['buttons.lua', 'Buttons Hello World'],
@@ -25,7 +24,12 @@ const EXAMPLES = [
   ['scan.lua', 'Bar sweeping up and down'],
   ['fire.lua', 'Fire'],
   ['snake.lua', 'Snake, top buttons set its speed'],
+  ['tilt_rainbow.lua', 'Rainbow that rolls as you tilt', { accel: true }],
+  ['taps.lua', 'Taps, turns, jolts and falls', { accel: true }],
+  ['sound.lua', 'Sound meter, felt through the accelerometer', { accel: true }],
 ];
+// accelerometer examples are only shown for rev2
+const hasAccel = () => app.ready && app.soc === 'nrf54lm20a';
 
 const STARTER = `-- Called 50 times a second, t is the time in seconds.
 -- See the script reference for everything a script can use.
@@ -38,9 +42,9 @@ end
 `;
 
 let name = 'script';
-// what was last loaded or uploaded, to warn before throwing edits away
+// last loaded or uploaded text, to detect unsaved changes
 let savedText = '';
-// the script this tab last ran on the badge, whose errors it shows
+// the script last run from this tab
 let ranName = null;
 let status = null;
 let uploading = false;
@@ -88,7 +92,7 @@ function highlight(text) {
 const area = () => $('#code-text');
 const text = () => area().value;
 
-// The line the badge's message points at, as in "fire.lua:12: ...".
+// Parses the line number from errors like "fire.lua:12: ...".
 function errorLine() {
   const match = status?.error?.match(/^[^:]+:(\d+):/);
   return match && ranName && status.path?.endsWith(`/${ranName}`) ? Number(match[1]) : null;
@@ -127,14 +131,14 @@ function load() {
       return saved.text;
     }
   } catch {
-    // start over with the starter script
+    // start with the starter script
   }
-  // nothing to lose in the starter script
+  // the starter script does not need saving
   savedText = STARTER;
   return STARTER;
 }
 
-// Replaces the selection through the browser, so that undo keeps working.
+// Uses the browser's insert command, so that undo keeps working.
 function insert(value) {
   if (!document.execCommand('insertText', false, value)) {
     area().setRangeText(value, area().selectionStart, area().selectionEnd, 'end');
@@ -145,7 +149,7 @@ function lineStart(value, pos) {
   return value.lastIndexOf('\n', pos - 1) + 1;
 }
 
-// Tab and Shift+Tab indent and outdent, Enter keeps the indentation and adds a level after an opening line.
+// Indentation with Tab, Shift+Tab and Enter.
 function onKeyDown(event) {
   const input = area();
   const value = input.value;
@@ -162,7 +166,7 @@ function onKeyDown(event) {
       insert(INDENT);
       return;
     }
-    // whole lines: select them, then put them back changed
+    // select whole lines, then replace them
     const from = lineStart(value, start);
     const to = end > start && value[end - 1] === '\n' ? end - 1 : end;
     const lines = value.slice(from, to).split('\n');
@@ -177,13 +181,13 @@ function onKeyDown(event) {
     const current = value.slice(lineStart(value, start), start);
     let indent = current.match(/^\s*/)[0];
     const code = current.replace(/--.*$/, '');
-    // "f(function() end)" opens and closes on the same line
+    // not if the block is closed on the same line
     const opens = /(\b(then|do|else|repeat)|\bfunction\b.*\)|[{(])\s*$/.test(code) && !/\bend\b[\s)}]*$/.test(code);
     if (opens) indent += INDENT;
     insert(`\n${indent}`);
     return;
   }
-  // typing "end" on an indented line that opened nothing lines it up with its block
+  // outdent when "end" is typed on an indented line
   if (event.key === 'd' && value.slice(lineStart(value, start), start).match(/^\s+en$/) && start === end) {
     const from = lineStart(value, start);
     const line = value.slice(from, start);
@@ -227,7 +231,8 @@ function fillOpenMenu() {
     el('option', { value: 'new', textContent: 'New script' }),
     el('option', { value: 'file', textContent: 'File on this computer…' }),
     el('optgroup', { label: 'Examples' },
-      ...EXAMPLES.map(([file, label]) => el('option', { value: `example:${file}`, textContent: label }))),
+      ...EXAMPLES.filter(([, , needs]) => !needs?.accel || hasAccel())
+        .map(([file, label]) => el('option',{ value: `example:${file}`, textContent: label }))),
   ];
   if (app.ready && badgeFiles?.length) {
     groups.push(el('optgroup', { label: 'On the badge' },
@@ -252,7 +257,7 @@ async function openChoice(choice) {
   }
 }
 
-// Opens a script from the badge's lua folder. Also used by the Media tab.
+// Opens a script from the badge.
 export async function editScript(file) {
   $('#tab-code').click();
   let data = null;
@@ -303,7 +308,7 @@ async function runOnBadge(file) {
   pollStatus();
 }
 
-// Asks the badge now and then, as a script can also fail after a while.
+// Polls for errors, as a script can also fail later on.
 function pollStatus() {
   if (!ranName || $('#panel-code').hidden) return;
   app.background(async (signal) => {

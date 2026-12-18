@@ -1,9 +1,9 @@
 export const $ = (selector) => document.querySelector(selector);
 
-// phones and tablets, which cannot drop files and tap instead of clicking
+// phones and tablets
 export const touchScreen = matchMedia('(pointer: coarse)').matches;
 
-// Strings become text nodes, so names coming from the badge are never parsed as HTML.
+// Strings become text nodes, so names from the badge are never parsed as HTML.
 export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -37,8 +37,7 @@ export function confirmDialog(title, message, action) {
   });
 }
 
-// Asks for a line of text. check(value) returns why it cannot be used, or '' if it can.
-// Resolves to the text, or null if cancelled.
+// Asks for a line of text, null if cancelled. check(value) returns an error message or ''.
 export function promptDialog(title, label, value, action, check = () => '') {
   const dialog = $('#prompt');
   const input = $('#prompt-input');
@@ -58,10 +57,9 @@ export function promptDialog(title, label, value, action, check = () => '') {
     return !problem;
   };
   const onSubmit = (event) => {
-    // only the action button is checked, Cancel always closes
     if (event.submitter?.value === 'ok' && !validate()) event.preventDefault();
   };
-  // Enter would submit with the form's first button, which is Cancel
+  // otherwise Enter would press Cancel, the form's first button
   const onKey = (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
@@ -73,7 +71,7 @@ export function promptDialog(title, label, value, action, check = () => '') {
   validate();
   dialog.returnValue = '';
   dialog.showModal();
-  // the name without its extension, which is usually what is changed
+  // select the name without its extension
   const dot = value.lastIndexOf('.');
   input.setSelectionRange(0, dot > 0 ? dot : value.length);
   return new Promise((resolve) => {
@@ -86,7 +84,7 @@ export function promptDialog(title, label, value, action, check = () => '') {
   });
 }
 
-// Tabs may share a panel, as GIF and PNG do.
+// Tabs may share a panel.
 export function setupTabs(tablist, onSelect) {
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
 

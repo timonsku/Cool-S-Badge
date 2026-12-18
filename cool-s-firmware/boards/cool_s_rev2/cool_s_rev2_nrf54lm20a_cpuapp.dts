@@ -1,0 +1,301 @@
+/*
+ * Cool S badge rev2: nRF54LM20A, nPM1300 PMIC, LIS2DW12 accelerometer.
+ * From the Cool-S-nRF54LM20 schematic (Fusion, v24).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/dts-v1/;
+#include <nordic/nrf54lm20a_cpuapp.dtsi>
+#include "cool_s_rev2_nrf54lm20a_cpuapp-pinctrl.dtsi"
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/led/led.h>
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+/ {
+	model = "Cool S Badge rev2 (nRF54LM20A)";
+	compatible = "diodes-delight,cool-s-nrf54lm20a";
+
+	chosen {
+		zephyr,sram = &cpuapp_sram;
+		zephyr,flash = &cpuapp_rram;
+		zephyr,flash-controller = &rram_controller;
+		zephyr,code-partition = &slot0_partition;
+		zephyr,ieee802154 = &ieee802154;
+		zephyr,boot-mode = &boot_mode0;
+	};
+
+	aliases {
+		led-strip = &led_strip;
+		accel0 = &accel;
+		/* Hold during a reset for USB serial recovery */
+		mcuboot-button0 = &back_button;
+		watchdog0 = &wdt31;
+	};
+
+	/* Face buttons, labelled as seen with the badge worn, LEDs facing out */
+	buttons {
+		compatible = "gpio-keys";
+
+		button0: button0 {
+			gpios = <&gpio1 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "SW1 Top Left";
+			zephyr,code = <INPUT_KEY_1>;
+		};
+		button1: button1 {
+			gpios = <&gpio1 8 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "SW4 Top Right";
+			zephyr,code = <INPUT_KEY_0>;
+		};
+		button2: button2 {
+			gpios = <&gpio1 31 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "SW3 Bottom Left";
+			zephyr,code = <INPUT_KEY_3>;
+		};
+		button3: button3 {
+			gpios = <&gpio1 28 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "SW2 Bottom Right";
+			zephyr,code = <INPUT_KEY_2>;
+		};
+	};
+
+	/* BOOT button on the back */
+	back_buttons {
+		compatible = "gpio-keys";
+
+		back_button: back_button {
+			gpios = <&gpio0 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "B2 Back";
+			zephyr,code = <INPUT_KEY_4>;
+		};
+	};
+
+	/* LED power */
+	led_pwr: regulator-led-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "LED Power Enable";
+		enable-gpios = <&gpio2 3 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&cpuapp_sram {
+	status = "okay";
+};
+
+&hfpll {
+	clock-frequency = <DT_FREQ_M(128)>;
+};
+
+&lfxo {
+	/* X2, 32.768 kHz, CL 7 pF */
+	load-capacitors = "internal";
+	load-capacitance-femtofarad = <7000>;
+};
+
+&hfxo {
+	/* X1, 32 MHz, CL 8 pF */
+	load-capacitors = "internal";
+	load-capacitance-femtofarad = <8000>;
+};
+
+&vregmain {
+	status = "okay";
+	regulator-initial-mode = <NRF5X_REG_MODE_DCDC>;
+};
+
+&vregusb {
+	status = "okay";
+};
+
+&grtc {
+	owned-channels = <0 1 2 3 4 5 6 7 8 9 10 11>;
+	/* Channels 7-11 reserved for Zero Latency IRQs, 3-4 for FLPR */
+	child-owned-channels = <3 4 7 8 9 10 11>;
+	status = "okay";
+};
+
+&clock {
+	status = "okay";
+};
+
+&radio {
+	status = "okay";
+};
+
+&ieee802154 {
+	status = "okay";
+};
+
+&temp {
+	status = "okay";
+};
+
+/* Tells MCUboot what to start after a reset */
+&gpregret1 {
+	status = "okay";
+
+	boot_mode0: boot_mode@0 {
+		compatible = "zephyr,retention";
+		status = "okay";
+		reg = <0x0 0x1>;
+	};
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&gpio1 {
+	status = "okay";
+};
+
+&gpio2 {
+	status = "okay";
+};
+
+&gpiote20 {
+	status = "okay";
+};
+
+&gpiote30 {
+	status = "okay";
+};
+
+zephyr_udc0: &usbhs {
+	status = "okay";
+};
+
+/* USB serial port for console, shell and mcumgr */
+#include <../boards/common/usb/cdc_acm_serial.dtsi>
+
+/* Debug UART on J2 */
+&uart30 {
+	status = "okay";
+	current-speed = <115200>;
+	pinctrl-0 = <&uart30_default>;
+	pinctrl-1 = <&uart30_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
+&spi00 {
+	compatible = "nordic,nrf-spim";
+	status = "okay";
+	pinctrl-0 = <&spi00_default>;
+	pinctrl-1 = <&spi00_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	/* 30 SK6812MINI, one SPI byte per LED bit */
+	led_strip: ws2812@0 {
+		compatible = "worldsemi,ws2812-spi";
+		reg = <0>;
+		spi-max-frequency = <4000000>;
+		chain-length = <30>;
+		color-mapping = <LED_COLOR_ID_GREEN
+				 LED_COLOR_ID_RED
+				 LED_COLOR_ID_BLUE>;
+		spi-one-frame = <0x70>;
+		spi-zero-frame = <0x40>;
+	};
+};
+
+&i2c21 {
+	compatible = "nordic,nrf-twim";
+	status = "okay";
+	clock-frequency = <I2C_BITRATE_FAST>;
+	pinctrl-0 = <&i2c21_default>;
+	pinctrl-1 = <&i2c21_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	pmic: pmic@6b {
+		compatible = "nordic,npm1300";
+		reg = <0x6b>;
+		host-int-gpios = <&gpio1 0 GPIO_ACTIVE_HIGH>;
+		pmic-int-pin = <1>;
+
+		pmic_gpio: gpio-controller {
+			compatible = "nordic,npm1300-gpio";
+			gpio-controller;
+			#gpio-cells = <2>;
+			ngpios = <5>;
+		};
+
+		pmic_regulators: regulators {
+			compatible = "nordic,npm1300-regulator";
+
+			/* 3V rail, powers everything on the board */
+			buck2: BUCK2 {
+				regulator-min-microvolt = <3000000>;
+				regulator-max-microvolt = <3000000>;
+				regulator-boot-on;
+				regulator-always-on;
+			};
+		};
+
+		/* Single-cell LiPo with NCP03XH103 thermistor */
+		pmic_charger: charger {
+			compatible = "nordic,npm1300-charger";
+			term-microvolt = <4200000>;
+			term-warm-microvolt = <4000000>;
+			current-microamp = <500000>;
+			dischg-limit-microamp = <1000000>;
+			vbus-limit-microamp = <1500000>;
+			thermistor-ohms = <10000>;
+			thermistor-beta = <3380>;
+			charging-enable;
+		};
+
+		/* Charging LED */
+		pmic_leds: leds {
+			compatible = "nordic,npm1300-led";
+			nordic,led0-mode = "charging";
+			nordic,led1-mode = "host";
+			nordic,led2-mode = "host";
+		};
+	};
+
+	/* The timings in src/accel.c assume 400 Hz */
+	accel: lis2dw12@19 {
+		compatible = "st,lis2dw12";
+		reg = <0x19>;
+		irq-gpios = <&gpio1 4 GPIO_ACTIVE_HIGH>;
+		range = <2>;
+		odr = <400>;
+		power-mode = <4>; /* LIS2DW12_DT_HP_MODE */
+	};
+};
+
+&cpuapp_rram {
+	partitions {
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* MCUboot */
+		boot_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "mcuboot";
+			reg = <0x0 DT_SIZE_K(72)>;
+		};
+
+		/* Application */
+		slot0_partition: partition@12000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x12000 DT_SIZE_K(1324)>;
+		};
+
+		/* Bluetooth firmware loader */
+		slot1_partition: partition@15d000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-1";
+			reg = <0x15d000 DT_SIZE_K(128)>;
+		};
+
+		/* File system (littlefs) */
+		storage_partition: partition@17d000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0x17d000 DT_SIZE_K(512)>;
+		};
+	};
+};

@@ -1,6 +1,6 @@
-// Media file checks and littlefs size accounting.
+// Media file checks and storage size calculation
 
-// Has to match LUA_SCRIPT_MAX_SIZE in cool-s-firmware/src/lua_anim.h
+// has to match LUA_SCRIPT_MAX_SIZE in lua_anim.h
 export const SCRIPT_MAX_SIZE = 12 * 1024;
 
 export const FORMATS = {
@@ -35,7 +35,7 @@ export const FORMATS = {
     mime: 'text/plain',
     extension: /\.lua$/i,
     script: true,
-    // Source text only: the badge refuses precompiled bytecode.
+    // the badge refuses bytecode
     inspect(data) {
       if (!data.length || data.length > SCRIPT_MAX_SIZE || data[0] === 0x1b || data.includes(0)) return null;
       try {
@@ -48,7 +48,7 @@ export const FORMATS = {
   },
 };
 
-// The firmware allows 64 bytes for the whole path; shorter names also keep the list readable.
+// the firmware limits the whole path to 64 bytes
 const MAX_NAME = 32;
 
 export function deviceName(original, dir) {
@@ -73,8 +73,8 @@ export function uniqueName(name, taken) {
   return result;
 }
 
-// Files up to CONFIG_FS_LITTLEFS_CACHE_SIZE live inside the directory's metadata.
-// Larger ones are a list of whole blocks, where block n also holds ctz(n) + 1 pointers.
+// Smaller files are stored inside the directory's metadata, larger ones in blocks where
+// block n also holds ctz(n) + 1 pointers.
 const INLINE_MAX = 64;
 
 export function blocksFor(size, blockSize) {

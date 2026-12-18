@@ -1,8 +1,6 @@
 /*
- * A freshly installed image is on trial until it has shown that it works. It
- * confirms itself after running without issues for a while. If it crashes or hangs
- * the badge resets and MCUboot puts the previous image back.
- * Some badges in the field have nothing but BLE and USB to recover with.
+ * New firmware confirms itself after running fine for a while. Until then, a
+ * reset makes MCUboot restore the previous image.
  */
 
 #include <zephyr/kernel.h>
@@ -16,7 +14,7 @@
 LOG_MODULE_REGISTER(update_trial);
 
 #define PROVEN_AFTER_MS	(30 * MSEC_PER_SEC)
-/* a timer, so that a hung main loop reverts too */
+/* a timer, so it also works if the main loop hangs */
 #define GIVE_UP_AFTER	K_SECONDS(90)
 
 static bool on_trial;
@@ -52,6 +50,11 @@ void update_trial_failed(void)
 
 static int update_trial_init(void)
 {
+	/* rev2 has no previous image to go back to */
+	if (IS_ENABLED(CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER)) {
+		return 0;
+	}
+
 	on_trial = !boot_is_img_confirmed();
 	if (on_trial) {
 		LOG_WRN("New firmware is on trial");

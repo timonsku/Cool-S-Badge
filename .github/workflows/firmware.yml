@@ -1,7 +1,5 @@
-# Builds the firmware for every commit and pull request. Each run keeps merged.hex (for SWD)
-# and dfu_application.zip (for the web UI and Bluetooth updates) as an artifact.
-# Publishing a GitHub release whose tag matches the firmware version (v0.7 for
-# VERSION_MAJOR = 0, VERSION_MINOR = 7 in cool-s-firmware/VERSION) attaches both files to it.
+# Builds the firmware for rev1 and rev2 and keeps merged.hex and dfu_application.zip as artifacts.
+# Publishing a release whose tag matches cool-s-firmware/VERSION (v0.7) attaches them to it.
 name: Firmware
 
 on:
@@ -17,28 +15,48 @@ permissions:
   contents: read
 
 env:
-  NCS_VERSION: v3.1.1
+  NCS_VERSION: v3.4.3
 
 jobs:
   build:
     runs-on: ubuntu-22.04
     container:
-      image: ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.1.1
+      image: ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.3
     defaults:
       run:
         # the toolchain environment is only set up in bash sessions
         shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rev: rev1
+            board: cool_s/nrf52840
+            prefix: cool-s-firmware
+          - rev: rev2
+            board: cool_s_rev2/nrf54lm20a/cpuapp
+            prefix: cool-s-rev2-firmware
     outputs:
       version: ${{ steps.version.outputs.version }}
-      artifact: ${{ steps.version.outputs.artifact }}
     steps:
       - uses: actions/checkout@v7
         with:
           path: app
-          submodules: recursive
+
+      # mcuboot/ without its own submodules, the Zephyr build does not use them
+      - name: Fetch the submodules
+        working-directory: app
+        run: |
+          git config --global --add safe.directory '*'
+          # .gitmodules has SSH URLs, CI has no key for them
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 mcuboot
+          git submodule update --init --recursive cool-s-firmware/modules/lua_zephyr
 
       - name: Read the firmware version
         id: version
+        env:
+          PREFIX: ${{ matrix.prefix }}
         run: |
           file=app/cool-s-firmware/VERSION
           # the badge reports only these two, as major.minor
@@ -50,7 +68,7 @@ jobs:
           fi
           version="$major.$minor"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "artifact=cool-s-firmware-v$version-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "artifact=$PREFIX-v$version-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = release ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "::error::Release tag $GITHUB_REF_NAME does not match the firmware version v$version in cool-s-firmware/VERSION." \
               "The web UI compares these, so a mismatch would offer the update forever."
@@ -73,23 +91,32 @@ jobs:
 
       - name: Build
         working-directory: ncs
+        env:
+          BOARD: ${{ matrix.board }}
         run: |
-          west build --sysbuild --pristine always -b cool_s/nrf52840 -d ../build ../app/cool-s-firmware -- \
+          west build --sysbuild --pristine always -b "$BOARD" -d ../build ../app/cool-s-firmware -- \
             -DBOARD_ROOT="$GITHUB_WORKSPACE/app/cool-s-firmware" \
-            -DDTC_OVERLAY_FILE=boards/cool-s.overlay \
-            -DEXTRA_DTC_OVERLAY_FILE=app.overlay
+            -DEXTRA_ZEPHYR_MODULES="$GITHUB_WORKSPACE/app/mcuboot"
 
       - name: Collect the output
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          REV: ${{ matrix.rev }}
         run: |
           mkdir out
+          # rev2 has no merged.hex, its images are separate
+          if [ ! -f build/merged.hex ]; then
+            python3 ncs/zephyr/scripts/build/mergehex.py -o build/merged.hex \
+              build/mcuboot/zephyr/zephyr.hex build/cool-s-firmware/zephyr/zephyr.signed.hex \
+              build/fw_loader/zephyr/zephyr.signed.hex
+            cp build/dfu_fw_loader_installer.zip out/
+          fi
           cp build/merged.hex build/dfu_application.zip out/
           date=$(git -C app log -1 --format=%cI)
-          python3 - "$VERSION" "$GITHUB_SHA" "$date" > out/version.json <<'EOF'
+          python3 - "$VERSION" "$GITHUB_SHA" "$date" "$REV" > out/version.json <<'EOF'
           import json, sys
-          version, commit, date = sys.argv[1:]
-          print(json.dumps({"version": version, "commit": commit, "date": date}))
+          version, commit, date, rev = sys.argv[1:]
+          print(json.dumps({"version": version, "commit": commit, "date": date, "rev": rev}))
           EOF
           ls -l out
           cat out/version.json
@@ -109,13 +136,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.build.outputs.artifact }}
+          pattern: '*-v${{ needs.build.outputs.version }}-*'
           path: out
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: cool-s-firmware-v${{ needs.build.outputs.version }}
         run: |
-          cp out/dfu_application.zip "$NAME-dfu.zip"
-          cp out/merged.hex "$NAME-merged.hex"
-          gh release upload "$GITHUB_REF_NAME" "$NAME-dfu.zip" "$NAME-merged.hex" --clobber -R "$GITHUB_REPOSITORY"
+          rev1=$(find out -mindepth 1 -maxdepth 1 -type d -name 'cool-s-firmware-*')
+          rev2=$(find out -mindepth 1 -maxdepth 1 -type d -name 'cool-s-rev2-firmware-*')
+          cp "$rev1/dfu_application.zip" "$NAME-dfu.zip"
+          cp "$rev1/merged.hex" "$NAME-merged.hex"
+          cp "$rev2/dfu_application.zip" "$NAME-rev2.zip"
+          cp "$rev2/merged.hex" "$NAME-rev2-merged.hex"
+          cp "$rev2/dfu_fw_loader_installer.zip" "$NAME-rev2-loader.zip"
+          gh release upload "$GITHUB_REF_NAME" "$NAME-dfu.zip" "$NAME-merged.hex" \
+            "$NAME-rev2.zip" "$NAME-rev2-merged.hex" "$NAME-rev2-loader.zip" --clobber -R "$GITHUB_REPOSITORY"

@@ -1,6 +1,4 @@
-// The All tab under Media: every file and folder on the badge's storage, to upload, download,
-// rename and delete files and to create, rename and delete folders. The GIF, PNG and Lua tabs
-// manage their folders with checks for what the badge can show; this one takes anything.
+// The All tab under Media, a file manager for the badge's whole storage
 
 import { app } from './app.js';
 import { $, el, notify, confirmDialog, promptDialog } from './dom.js';
@@ -11,19 +9,19 @@ import {
 import { editScript } from './code.js';
 import { editImage } from './draw.js';
 
-// Left free for littlefs copy-on-write and the settings the badge saves itself, as in media.js.
+// left free for littlefs and the settings
 const RESERVED_BLOCKS = 2;
-// The firmware takes paths of up to CONFIG_MCUMGR_GRP_FS_PATH_LEN (64) bytes, '/lfs1/' included.
+// CONFIG_MCUMGR_GRP_FS_PATH_LEN minus the mount point
 const MAX_PATH = 64 - '/lfs1/'.length;
-// What the badge needs to work: it copes with them missing, but asks before they go.
+// ask before deleting these
 const IMPORTANT = new Set(['settings.cbor', ...Object.keys(FORMATS).map((folder) => `default.${folder}`)]);
 const utf8 = new TextEncoder();
 
-// the folder shown, relative to the root; '' is the root
+// current folder relative to the root
 let cwd = '';
-// [{ name, isDir, size }] in cwd; undefined: not loaded, null: the firmware cannot list it
+// [{ name, isDir, size }] in cwd, undefined: not loaded, null: not supported
 let entries;
-// { node, browse }: browse buttons only read, so they also work on firmware without the file manager
+// { node, browse }, browse buttons also work on firmware without the file manager
 const buttons = [];
 
 const join = (folder, name) => (folder ? `${folder}/${name}` : name);
@@ -36,7 +34,7 @@ function showProgress(text, value = 0) {
   $('#browser-bar').value = value;
 }
 
-// '' if name can be used for something in folder, else why not
+// returns an error message, or '' if the name is valid
 function checkName(name, folder, current = null) {
   if (name.includes('/')) return 'A name cannot contain "/".';
   if (name.startsWith('.')) return 'Names starting with "." are for the badge\'s temporary files.';
@@ -57,7 +55,7 @@ export function resetBrowser() {
   render();
 }
 
-// Loads the folder shown, or the closest one that is still there.
+// Loads the current folder, or the closest parent that still exists.
 export async function refreshBrowser() {
   if (!app.ready) return;
   for (;;) {
@@ -66,7 +64,7 @@ export async function refreshBrowser() {
       break;
     } catch (error) {
       if (!cwd) throw error;
-      // the folder went away, from here or with the buttons
+      // the folder was deleted
       cwd = parentOf(cwd);
     }
   }
@@ -114,14 +112,14 @@ function renderEntry(entry) {
     const onFlash = storage ? blocksFor(entry.size, storage.block) * storage.block : 0;
     info.push(el('span', { title: `Takes ${formatBytes(onFlash)} of flash` }, formatBytes(entry.size)));
     const kind = defaultKind(path);
-    // up to v0.9 each mode has a default, from v0.10 on there is one
+    // up to v0.9 each mode has its own default
     const label = singleDefault() ? 'default' : `${FORMATS[kind]?.label} default`;
     if (kind && defaultFor(kind) === path) {
       info.unshift(el('span', { className: 'tag' }, label[0].toUpperCase() + label.slice(1)));
     } else if (kind) {
       actions.push(button('Make default', `Make ${entry.name} the ${label}`, () => makeDefault(kind, path)));
     }
-    // files the badge shows open in the Draw or Code tab
+    // media files open in the Draw or Code tab
     const [, folder] = path.match(/^(gif|png|lua)\/[^/]+$/) ?? [];
     if (folder && FORMATS[folder].extension.test(entry.name)) {
       const edit = () => (folder === 'lua' ? editScript(entry.name) : editImage(folder, entry.name));
@@ -148,7 +146,6 @@ function render() {
   updateBrowser();
 }
 
-// cheap enough to run on every state change
 export function updateBrowser() {
   const supported = fileManagerSupported();
   const usable = app.ready && Boolean(storageInfo()) && entries !== null;
@@ -202,7 +199,7 @@ async function rename(entry) {
   });
 }
 
-// files first, then the folders from the deepest up, as the badge only deletes empty folders
+// files first, then folders from the deepest up, as folders have to be empty
 async function collect(path) {
   const found = { files: [], folders: [] };
   for (const { name, isDir } of (await app.badge.entries(path)) ?? []) {
@@ -291,7 +288,7 @@ function upload(selected) {
         const title = `Uploading ${file.name}${queue.length > 1 ? ` (${i + 1} of ${queue.length})` : ''}`;
         showProgress(title);
         const data = new Uint8Array(await file.arrayBuffer());
-        // even when replacing, the old file keeps its blocks until the new one is complete
+        // a replaced file keeps its blocks until the new one is complete
         const info = await app.badge.storage();
         const available = Math.max(0, info.free - RESERVED_BLOCKS);
         const needed = blocksFor(data.length, info.block);
