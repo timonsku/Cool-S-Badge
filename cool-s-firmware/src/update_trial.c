@@ -9,6 +9,10 @@
 #include <zephyr/sys/reboot.h>
 #include <zephyr/logging/log.h>
 
+#ifdef CONFIG_BOARD_COOL_S_NRF52840_LOADER
+#include <hal/nrf_power.h>
+#endif
+
 #include "update_trial.h"
 
 LOG_MODULE_REGISTER(update_trial);
@@ -27,8 +31,23 @@ static void give_up(struct k_timer *timer)
 
 static K_TIMER_DEFINE(give_up_timer, give_up, NULL);
 
+#ifdef CONFIG_BOARD_COOL_S_NRF52840_LOADER
+void update_trial_clear_starts(void)
+{
+	/* has to match fw_loader/src/field_boot.c, larger values are the format request */
+	if (nrf_power_gpregret_get(NRF_POWER, 1) <= 3) {
+		nrf_power_gpregret_set(NRF_POWER, 1, 0);
+	}
+}
+#endif
+
 void update_trial_poll(bool healthy)
 {
+#ifdef CONFIG_BOARD_COOL_S_NRF52840_LOADER
+	if (healthy && k_uptime_get() >= PROVEN_AFTER_MS) {
+		update_trial_clear_starts();
+	}
+#endif
 	if (!on_trial || !healthy || k_uptime_get() < PROVEN_AFTER_MS) {
 		return;
 	}
@@ -50,7 +69,7 @@ void update_trial_failed(void)
 
 static int update_trial_init(void)
 {
-	/* rev2 has no previous image to go back to */
+	/* the firmware loader keeps no previous image to go back to */
 	if (IS_ENABLED(CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER)) {
 		return 0;
 	}

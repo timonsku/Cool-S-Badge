@@ -22,3 +22,8 @@ foreach(kind CONF_FILE:conf DTC_OVERLAY_FILE:overlay)
     set(mcuboot_EXTRA_${var} ${files} CACHE INTERNAL "MCUboot extra ${ext} files" FORCE)
   endif()
 endforeach()
+
+# Flashing would replace the shipped MCUboot and its USB recovery
+if(SB_CONFIG_BOARD_COOL_S_NRF52840_LOADER)
+  set_target_properties(mcuboot PROPERTIES BUILD_ONLY TRUE)
+endif()

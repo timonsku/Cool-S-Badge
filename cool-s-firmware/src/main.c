@@ -286,7 +286,8 @@ int shutdown_timeout = 0;
  * The button that starts MCUboot's recovery when held during a reset, top left
  * on rev1 and BOOT on the back on rev2
  */
-#ifdef CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER
+#if defined(CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER) &&                                     \
+	!defined(CONFIG_BOARD_COOL_S_NRF52840_LOADER)
 #define RECOVERY_NAME "the Bluetooth firmware loader"
 #else
 #define RECOVERY_NAME "MCUboot serial recovery"
@@ -1322,7 +1323,7 @@ void check_for_recovery_mode()
 		if (rc < 0) {
 			LOG_ERR("Error unmounting littlefs [%d]", rc);
 		}
-#ifdef CONFIG_RETENTION_BOOT_MODE
+#if defined(CONFIG_RETENTION_BOOT_MODE) && !defined(CONFIG_BOARD_COOL_S_NRF52840_LOADER)
 		// in case the button is released before MCUboot checks it
 		(void)bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
 		k_yield();
@@ -1392,6 +1393,7 @@ int save_gif_to_file(const char *filename, const uint8_t* gif_data, size_t gif_s
 // until a front button is pressed or USB is plugged in
 static void system_off(void)
 {
+	update_trial_clear_starts();
 	accel_power_off();
 	for (int i = 0; i < ARRAY_SIZE(wakeup_buttons); i++) {
 		int rc = gpio_pin_configure_dt(&wakeup_buttons[i], GPIO_INPUT);

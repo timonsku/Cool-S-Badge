@@ -6,6 +6,8 @@ import { formatBytes } from './formats.js';
 
 const RESTART_TIMEOUT = 180000;
 const RETRY_DELAY = 3000;
+// MCUboot needs a bit longer than this to swap two images
+const SWAP_TIME = 30000;
 // Firmware up to v0.6 often loses the link while erasing a slot. The erase continues, so reconnect and resume.
 const RESUME_TIMEOUT = 90000;
 const MAX_DROPS_WITHOUT_PROGRESS = 5;
@@ -34,11 +36,17 @@ const PARTNERS_KEY = 'cool-s-loaders';
 
 const hexHash = (image) => (image?.hash ? toHex(image.hash) : '');
 // The package for this badge's revision. Older manifests only have file, for rev1.
-const fileFor = (entry) => entry?.files?.[app.soc ?? 'nrf52840'] ?? (app.soc === 'nrf54lm20a' ? null : entry?.file);
+const fileFor = (entry, target = app.target ?? 'nrf52840') =>
+  entry?.files?.[target] ?? (target === 'nrf52840' ? entry?.file : null);
+// rev1's large firmware replaces the two firmware slots with a firmware loader and one larger slot
+const LARGE = 'nrf52840-loader';
+const isSwitchToLarge = (firmware) => app.target === 'nrf52840' && firmware.target === LARGE;
+// The published large firmware, a release if there is one with it.
+const largeEntry = () => [manifest?.release, manifest?.latest].find((entry) => entry?.files?.[LARGE]);
 // null if there is no package for this badge
 const forThisBadge = (entry) => (fileFor(entry) ? entry : null);
 const activeImage = () => app.images.find((image) => image.active);
-// hash of the installed firmware loader (rev2)
+// hash of the installed firmware loader
 const installedLoaderHash = () => hexHash(app.inLoader ? activeImage() : app.images.find((image) => image.slot === 1));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -121,6 +129,9 @@ export function updateRemote() {
     $('#fw-available').dataset.key = key;
   }
 
+  $('#fw-switch').hidden = !app.ready || app.target !== 'nrf52840' || !largeEntry() || isUpdating();
+  $('#fw-switch-install').disabled = app.busy || downloading;
+
   const latest = forThisBadge(manifest?.latest);
   $('#fw-dev').hidden = !latest;
   if (latest) {
@@ -131,6 +142,8 @@ export function updateRemote() {
       ` from ${formatDate(latest.date)}, reports itself as v${latest.version}.`,
     );
   }
+  // a firmware loader keeps no previous firmware
+  $('#fw-dev-fallback').hidden = app.fwLoader;
   $('#fw-dev-install').disabled = !app.ready || app.busy || downloading;
 }
 
@@ -140,7 +153,7 @@ function update() {
   $('#fw-version').textContent = app.ready ? (app.version ? `v${app.version}` : 'Unknown') : '–';
   $('#fw-hash').textContent = active ? hexHash(active).slice(0, 16) : '–';
   let state = '–';
-  // rev2 updates need no confirmation
+  // updates through the firmware loader need no confirmation
   if (app.ready && app.inLoader) state = 'Update mode, waiting for firmware';
   else if (active) state = app.fwLoader ? 'Running' : active.confirmed ? 'Confirmed' : 'On trial';
   $('#fw-state').textContent = state;
@@ -183,8 +196,15 @@ async function selectFile(file) {
 
 const KEEP_NEARBY = 'This takes a few minutes. Keep the badge powered and nearby, and keep this page open.';
 
-// loaderPackage: firmware loader update to install first (rev2)
+const SWITCH_TO_LARGE = 'This badge gets the large firmware, with update mode in place of the second firmware slot. ' +
+  'Files and settings stay. Going back to the normal firmware needs USB recovery.';
+
+// loaderPackage: firmware loader to install first
 async function install(firmware, title = 'Update the firmware?', message = KEEP_NEARBY, loaderPackage = null) {
+  if (app.ready && isSwitchToLarge(firmware)) {
+    title = 'Upgrade to the large firmware?';
+    message = `${SWITCH_TO_LARGE} ${message}`;
+  }
   const confirmed = await confirmDialog(title, message, 'Update');
   if (!confirmed) return;
 
@@ -192,17 +212,20 @@ async function install(firmware, title = 'Update the firmware?', message = KEEP_
     expected = null;
     // losing the link is expected during the update
     updating = new AbortController();
+    updateRemote();
     const { signal } = updating;
-    const target = toHex(firmware.hash);
-    const inOtherSlot = (image) => !image.active && hexHash(image) === target;
+    // what goes into the second slot
+    let image = firmware;
+    const inOtherSlot = (other) => !other.active && hexHash(other) === toHex(image.hash);
     let uploadedNow = false;
     try {
       setStatus('Checking the badge…', { progress: null });
       await loadFirmwareState();
-      // the other revision's firmware would never boot
-      if (firmware.soc !== app.soc) {
-        throw new Error(`This firmware is for the ${LAYOUTS[firmware.soc]?.name ?? 'other'} badge, ` +
-          `but this badge is ${LAYOUTS[app.soc]?.name ?? app.soc}.`);
+      const switching = isSwitchToLarge(firmware);
+      // other firmware would never boot
+      if (firmware.target !== app.target && !switching) {
+        throw new Error(`This firmware is for ${LAYOUTS[firmware.target]?.name ?? 'another badge'}, ` +
+          `but this badge needs ${LAYOUTS[app.target]?.name ?? app.target}.`);
       }
       if (app.fwLoader) {
         await installWithLoader(firmware, signal, loaderPackage);
@@ -213,10 +236,14 @@ async function install(firmware, title = 'Update the firmware?', message = KEEP_
         const proven = await waitUntilConfirmed('Waiting for the running firmware to prove that it works…', signal);
         if (!proven) throw new Error('The running firmware is not confirmed. Restart the badge and try again.');
       }
+      if (switching && !firmware.loaderHash) {
+        image = loaderPackage ?? (await publishedLoader());
+        if (!image) throw new Error('The large firmware needs update mode. Install the -rev1-loader.bin file first.');
+      }
       let images = await app.badge.images();
 
       if (!images.some(inOtherSlot)) {
-        await uploadResumable(firmware, signal);
+        await uploadResumable(image, signal, switching ? 'the update mode' : 'firmware');
         uploadedNow = true;
         setStatus('Checking the uploaded image…', { progress: null });
         images = await app.badge.images();
@@ -227,10 +254,11 @@ async function install(firmware, title = 'Update the firmware?', message = KEEP_
       if (!uploaded.pending) {
         // an upload was already approved
         if (app.needsPresses && !uploadedNow) askForPresses();
-        await app.badge.testImage(firmware.hash);
+        await app.badge.testImage(image.hash);
       }
 
-      await restartInto(target, signal);
+      if (switching) await continueInLoader(firmware, signal);
+      else await restartInto(toHex(firmware.hash), signal);
     } catch (error) {
       const reason = app.needsPresses && app.badge.isNotApproved(error)
         ? 'It was not confirmed on the badge, which needs all 4 buttons pressed twice. Start the update again.'
@@ -244,7 +272,33 @@ async function install(firmware, title = 'Update the firmware?', message = KEEP_
   });
 }
 
-// rev2: restarts into the firmware loader, which replaces the firmware. The loader has its own Bluetooth
+// Restarts a rev1 badge into its new firmware loader and installs the large firmware from there.
+// The badge returns to its previous firmware if that does not complete.
+async function continueInLoader(firmware, signal) {
+  const badge = app.smp.device;
+  try {
+    await app.badge.reset();
+  } catch (error) {
+    // the link may drop before the response arrives
+    if (app.smp.connected) throw error;
+  }
+  app.ready = false;
+  app.changed();
+  setStatus('Installing the update mode. The badge restarts, which takes about 40 seconds…', { progress: null });
+  await sleep(SWAP_TIME);
+  app.smp.disconnect();
+  await switchToLoader(badge, signal);
+
+  if (firmware.loaderHash) {
+    setStatus('The badge is in update mode. Install the large firmware now, or it returns to its previous firmware ' +
+      'after 5 minutes without a connection.', { kind: 'success' });
+    return;
+  }
+  await uploadResumable(firmware, signal);
+  await restartInto(toHex(firmware.hash), signal, badge);
+}
+
+// Restarts into the firmware loader, which replaces the firmware. The loader has its own Bluetooth
 // address, so the browser sees it as another device.
 // firmware can also be a loader package, which leaves the badge in the new loader.
 async function installWithLoader(firmware, signal, loaderPackage) {
@@ -362,7 +416,8 @@ async function updateLoader(pkg, signal) {
   app.smp.disconnect();
   // the address stays the same
   if (!(await reconnect(signal, RESTART_TIMEOUT)) || !app.inLoader) {
-    throw new Error('The badge did not come back in update mode. Hold the Boot button on its back while it ' +
+    const buttons = app.target === LARGE ? 'its bottom two buttons' : 'the Boot button on its back';
+    throw new Error(`The badge did not come back in update mode. Hold ${buttons} while it ` +
       'restarts, then press Connect and choose LED_BLE_UPDATE.');
   }
   if (installedLoaderHash() !== toHex(pkg.loaderHash)) throw new Error('The update mode was not replaced. Try again.');
@@ -417,7 +472,7 @@ async function uploadResumable(firmware, signal, what = 'firmware') {
   }
 }
 
-// next: the device to connect to after restarting (rev2), null if unknown
+// next: the device to connect to after leaving the firmware loader, null if unknown
 async function restartInto(target, signal, next) {
   try {
     await app.badge.reset();
@@ -472,9 +527,21 @@ async function waitUntilConfirmed(text, signal) {
   return false;
 }
 
+async function downloadFirmware(file) {
+  const response = await fetch(file, { cache: 'no-cache' });
+  if (!response.ok) throw new Error(`The download failed (HTTP ${response.status}).`);
+  return readFirmware(new File([await response.blob()], file.split('/').pop()));
+}
+
+// The published firmware loader for rev1's large firmware, null if there is none.
+async function publishedLoader() {
+  const file = manifest?.release?.loaders?.[LARGE] ?? manifest?.latest?.loaders?.[LARGE];
+  return file ? downloadFirmware(file) : null;
+}
+
 // Downloads and installs a package published with the site.
-async function installPublished(entry, title, message) {
-  const file = fileFor(entry);
+async function installPublished(entry, title, message, target) {
+  const file = fileFor(entry, target);
   if (!file) return;
   ++selection;
   downloading = true;
@@ -482,10 +549,7 @@ async function installPublished(entry, title, message) {
   let firmware;
   try {
     setStatus('Downloading the firmware…', { progress: null });
-    const response = await fetch(file, { cache: 'no-cache' });
-    if (!response.ok) throw new Error(`The download failed (HTTP ${response.status}).`);
-    const name = file.split('/').pop();
-    firmware = await readFirmware(new File([await response.blob()], name));
+    firmware = await downloadFirmware(file);
     setStatus('');
   } catch (error) {
     setStatus(`Could not get the firmware: ${error.message}`, { kind: 'error' });
@@ -496,12 +560,10 @@ async function installPublished(entry, title, message) {
   }
 
   let loaderPackage = null;
-  const loaderFile = app.fwLoader ? entry.loaders?.[app.soc] : null;
+  const loaderFile = app.fwLoader ? entry.loaders?.[app.target] : null;
   if (loaderFile) {
     try {
-      const response = await fetch(loaderFile, { cache: 'no-cache' });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const pkg = await readFirmware(new File([await response.blob()], loaderFile.split('/').pop()));
+      const pkg = await downloadFirmware(loaderFile);
       if (pkg.loaderHash && toHex(pkg.loaderHash) !== installedLoaderHash()) loaderPackage = pkg;
     } catch (error) {
       // continue with the installed firmware loader
@@ -530,7 +592,7 @@ async function loadManifest() {
 
 export async function loadFirmwareState() {
   app.images = await app.badge.images();
-  Object.assign(app, await app.badge.firmwareInfo());
+  Object.assign(app, await app.badge.firmwareInfo(app.images));
 }
 
 export async function checkUpdateResult(signal) {
@@ -616,13 +678,15 @@ export function setupUpdate(onReconnect) {
     const { release } = manifest;
     installPublished(release, `Install firmware v${release.version}?`, KEEP_NEARBY);
   });
+  const devMessage = ({ commit }) =>
+    `This installs commit ${commit.slice(0, 7)}, a development build that has not been tested like a release. ${KEEP_NEARBY}`;
+  $('#fw-switch-install').addEventListener('click', () => {
+    const entry = largeEntry();
+    installPublished(entry, undefined, entry === manifest.latest ? devMessage(entry) : KEEP_NEARBY, LARGE);
+  });
   $('#fw-dev-install').addEventListener('click', () => {
     const { latest } = manifest;
-    installPublished(
-      latest,
-      'Flash the latest commit?',
-      `This installs commit ${latest.commit.slice(0, 7)}, a development build that has not been tested like a release. ${KEEP_NEARBY}`,
-    );
+    installPublished(latest, 'Flash the latest commit?', devMessage(latest));
   });
   app.addEventListener('change', update);
   $('#fw-available-show').addEventListener('click', () => {

@@ -137,6 +137,18 @@ An upload that gets no data for 2 minutes is given up, and the badge waits for a
 
 The loader can be updated as well. `*-rev2-loader.zip` (`dfu_fw_loader_installer.zip` from a build) is installed through the loader like firmware, puts the new loader in place and leaves the badge in it, so the firmware has to be installed again after it. The web UI does both by itself when a release has a newer loader but loader updates are rare and unlikely, don't update that unless something appears to have corrupted, in which case going through USB recovery is probably the better idea.
 
+Large firmware for rev1
+-----------------
+An optional build for rev1 with room for 712 KB of firmware instead of 413 KB. It gives up the second firmware slot and gets the same Bluetooth firmware loader as rev2, so updates go through `LED_BLE_UPDATE` and the previous firmware does not come back by itself. Files and settings stay.
+
+To switch, press "Upgrade this badge" in the web UI's Firmware tab, or choose `*-rev1-large.zip` there. It installs the loader first, asks for `LED_BLE_UPDATE` and then installs the firmware, about 2 minutes in total. If the web UI does not find the loader, install `*-rev1-loader.bin` first and the zip after it. If the switch breaks off, the badge either returns to its previous firmware when it restarts or waits in update mode for the rest.
+
+To start the loader without working firmware, hold the bottom two buttons for 3 seconds while the badge starts. It also starts after the firmware failed to start three times.
+
+USB recovery stays as on every rev1 badge. It is entered the same way, see [Buttons](#buttons), or without working firmware by holding the top left button while plugging in power. It can install `*-rev1-loader.bin`, or the normal `*-dfu.zip` image to go back to two slots. The large firmware itself does not fit through it and has to be installed over Bluetooth again after either.
+
+The loader is in [cool-s-firmware/fw_loader](cool-s-firmware/fw_loader), and [field_boot.c](cool-s-firmware/fw_loader/src/field_boot.c) does what the MCUboot of shipped badges cannot. MCUboot starts the loader as if it was the firmware, and the loader checks the firmware behind it and starts that. The check covers the SHA-256 hash but not the signature. On a badge with an MCUboot it does not know, the loader restarts right away and the previous firmware comes back.
+
 Development
 -----------------
 Targets nRF Connect SDK 3.4.3. One source tree builds for both badges, and the board target picks which.
@@ -146,16 +158,18 @@ MCUboot comes from the `mcuboot` submodule, a fork of Nordic's sdk-mcuboot. Its 
 | Badge | Board target | Build |
 | --- | --- | --- |
 | rev1, Pro Micro nRF52840 | `cool_s/nrf52840` | `west build -b cool_s/nrf52840 cool-s-firmware -- -DBOARD_ROOT=<path to cool-s-firmware> -DEXTRA_ZEPHYR_MODULES=<path to mcuboot>` |
+| rev1, large firmware | `cool_s/nrf52840/loader` | `west build -b cool_s/nrf52840/loader cool-s-firmware -- -DBOARD_ROOT=<path to cool-s-firmware> -DEXTRA_ZEPHYR_MODULES=<path to mcuboot>` |
 | rev2, nRF54LM20A + nPM1300 + LIS2DW12 | `cool_s_rev2/nrf54lm20a/cpuapp` | `west build -b cool_s_rev2/nrf54lm20a/cpuapp cool-s-firmware -- -DBOARD_ROOT=<path to cool-s-firmware> -DEXTRA_ZEPHYR_MODULES=<path to mcuboot>` |
 
 Each badge is a board of its own in `cool-s-firmware/boards/` (`cool_s` and `cool_s_rev2`) with all its hardware in the board's devicetree, so builds need no overlay files. A build set up with the older `DTC_OVERLAY_FILE=boards/cool-s.overlay` and `EXTRA_DTC_OVERLAY_FILE=app.overlay` needs those removed, the files are gone.
 The console, shell and mcumgr share one USB serial port (older firmware showed two, one of them unused). On rev2, the logs of MCUboot and the firmware also go to the debug UART on J2 (TX P0.01, 115200 baud).
 rev2-only hardware is behind Kconfig options that are on when the board's devicetree has the part: `CONFIG_BADGE_FUEL_GAUGE` and `CONFIG_BADGE_ACCEL` (see `cool-s-firmware/Kconfig`).
 
-rev1 keeps the Partition Manager and `pm_static.yml`, the layout badges in the field have. rev2 has its layout in its devicetree, `boards/cool_s_rev2/cool_s_rev2_nrf54lm20a_cpuapp.dts`.
+rev1 keeps the Partition Manager and `pm_static.yml`, the layout badges in the field have. rev2 has its layout in its devicetree, `boards/cool_s_rev2/cool_s_rev2_nrf54lm20a_cpuapp.dts`, and so has the large rev1 firmware, `boards/cool_s/cool_s_nrf52840_loader.dts`.
+The large rev1 build leaves MCUboot out of `west flash` and has no `merged.hex`, because badges have to keep the MCUboot they shipped with. It stops with an error if the bytes at 0x78ff0 would make that MCUboot start an update.
 The two need their own builds, and the web UI reads which badge is connected and only installs its own firmware.
 
 To build the firmware, fetch the Lua module first: `git submodule update --init --recursive`
 
-GitHub Actions builds the firmware for both badges for every commit. Each run's artifacts hold `merged.hex` (SWD) and `dfu_application.zip` (Bluetooth/web UI update), `cool-s-firmware-*` for rev1 and `cool-s-rev2-firmware-*` for rev2.
-To release, bump `VERSION_MAJOR`/`VERSION_MINOR` in `cool-s-firmware/VERSION`, then publish a GitHub release tagged with that version, e.g. `v0.7`. The build attaches `cool-s-firmware-v0.7-dfu.zip` and `-merged.hex` (rev1), `-rev2.zip` and `-rev2-merged.hex` (rev2) to it and the web UI then offers each badge its own. A tag that does not match the version fails the build.
+GitHub Actions builds the firmware for both badges for every commit. Each run's artifacts hold `merged.hex` (SWD) and `dfu_application.zip` (Bluetooth/web UI update), `cool-s-firmware-*` for rev1, `cool-s-rev1-large-firmware-*` for the large rev1 firmware (with `loader.bin` instead of `merged.hex`) and `cool-s-rev2-firmware-*` for rev2.
+To release, bump `VERSION_MAJOR`/`VERSION_MINOR` in `cool-s-firmware/VERSION`, then publish a GitHub release tagged with that version, e.g. `v0.7`. The build attaches `cool-s-firmware-v0.7-dfu.zip` and `-merged.hex` (rev1), `-rev1-large.zip` and `-rev1-loader.bin` (large rev1 firmware), `-rev2.zip` and `-rev2-merged.hex` (rev2) to it and the web UI then offers each badge its own. A tag that does not match the version fails the build.

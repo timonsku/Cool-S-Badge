@@ -5,7 +5,7 @@ import { encode, decode } from './cbor.js';
 const SERVICE = '8d53dc1d-1db7-4cd3-868b-8a527460aa84';
 const CHARACTERISTIC = 'da2e7828-fbce-4e01-ae9e-261174997c48';
 const NAME_PREFIX = 'LED_BLE_';
-// name of rev2's firmware loader
+// name of the firmware loader
 export const LOADER_NAME = 'LED_BLE_UPDATE';
 // The iPixel app's service, used for live preview.
 // Full UUIDs, as Bluefy cannot parse the short form.
@@ -239,7 +239,12 @@ export class SmpClient extends EventTarget {
 
     // The echo has to stay under 512 bytes, as Android drops longer notifications.
     if (this.bufferSize < 600) return; // no room for the probe
-    await this.request(WRITE, 0, 0, { d: '-'.repeat(PROBE_LENGTH) });
+    try {
+      await this.request(WRITE, 0, 0, { d: '-'.repeat(PROBE_LENGTH) });
+    } catch (error) {
+      // a firmware loader without echo, its short answer leads to small fragments
+      if (!(error instanceof SmpError)) throw error;
+    }
     this.fragmentSize = Math.min(MAX_FRAGMENT, Math.max(MIN_FRAGMENT, this.#firstNotification));
   }
 

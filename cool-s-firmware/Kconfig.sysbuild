@@ -14,9 +14,9 @@ config NETCORE_IPC_RADIO_BT_HCI_IPC
 
 # Rev1 badges in the field depend on the layout in pm_static.yml
 config PARTITION_MANAGER
-	default y if SOC_SERIES_NRF52
+	default y if SOC_SERIES_NRF52 && !BOARD_COOL_S_NRF52840_LOADER
 
-# rev2's Bluetooth firmware loader
+# Bluetooth firmware loader of rev2 and rev1's loader variant
 config SUPPORT_FIRMWARE_LOADER_COOL_S
 	bool
 	default y

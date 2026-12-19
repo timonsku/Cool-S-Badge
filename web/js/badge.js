@@ -103,7 +103,8 @@ export class Badge {
     }
   }
 
-  async firmwareInfo() {
+  // images: the result of images()
+  async firmwareInfo(images) {
     let fields;
     try {
       ({ fields } = await this.smp.request(READ, GROUP.STAT, 0, { name: 'smp_svr_stats' }));
@@ -112,13 +113,15 @@ export class Badge {
     }
     // Without statistics it is either old firmware or the firmware loader
     const inLoader = !fields && (await this.#bootloaderMode()) === MODE_FIRMWARE_LOADER;
+    // the firmware loader does not report its board, but rev2 has SHA-512 hashes
+    const loaderRev = images.some((image) => image.hash?.length === 64) ? 2 : 1;
     return {
       version: fields?.version_major === undefined ? null : `${fields.version_major}.${fields.version_minor}`,
       // uploads need button presses
       needsPresses: fields?.upload_approval === 1,
       // firmware that does not report a board is rev1
-      soc: fields?.board_rev === 2 || inLoader ? 'nrf54lm20a' : 'nrf52840',
-      // updates go through the firmware loader (rev2)
+      soc: (inLoader ? loaderRev : fields?.board_rev) === 2 ? 'nrf54lm20a' : 'nrf52840',
+      // updates go through the firmware loader
       fwLoader: fields?.fw_loader === 1 || inLoader,
       inLoader,
     };
@@ -432,7 +435,7 @@ export class Badge {
     return this.smp.request(WRITE, GROUP.OS, OS.RESET);
   }
 
-  // restarts into the firmware loader (rev2), needs button presses
+  // restarts into the firmware loader, needs button presses
   enterLoader() {
     return this.smp.request(WRITE, GROUP.OS, OS.RESET, { boot_mode: BOOT_MODE_LOADER }, ACTIVATE_TIMEOUT);
   }

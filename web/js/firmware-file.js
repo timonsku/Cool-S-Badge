@@ -1,12 +1,14 @@
 // Reads and checks a dfu_application.zip or signed .bin
 
 // The application slot of each badge revision. footer is the space at the end of the slot that is
-// reserved for MCUboot.
+// reserved for MCUboot. loaderStart and loaderSize are for loaders that come as a plain image.
 export const LAYOUTS = {
   // from cool-s-firmware/pm_static.yml
-  nrf52840: { name: 'rev1 (nRF52840)', board: 'cool_s', slotStart: 0x12000, slotSize: 0x67000, footer: 0x2000, headerSize: 0x200 },
+  nrf52840: { name: 'rev1 (nRF52840)', soc: 'nrf52840', board: 'cool_s', slotStart: 0x12000, slotSize: 0x67000, footer: 0x2000, headerSize: 0x200 },
+  // from cool_s_nrf52840_loader.dts
+  'nrf52840-loader': { name: 'rev1 (nRF52840) large firmware', soc: 'nrf52840', board: 'cool_s', slotStart: 0x32000, slotSize: 0xae000, footer: 0x20, headerSize: 0x200, loaderStart: 0x12000, loaderSize: 0x20000 },
   // from cool_s_rev2_nrf54lm20a_cpuapp.dts
-  nrf54lm20a: { name: 'rev2 (nRF54LM20A)', board: 'cool_s_rev2', slotStart: 0x12000, slotSize: 0x14b000, footer: 0, headerSize: 0x800 },
+  nrf54lm20a: { name: 'rev2 (nRF54LM20A)', soc: 'nrf54lm20a', board: 'cool_s_rev2', slotStart: 0x12000, slotSize: 0x14b000, footer: 0, headerSize: 0x800 },
 };
 const MAX_FILE_SIZE = 4 * 1024 * 1024;
 
@@ -15,6 +17,7 @@ const TLV_INFO_MAGIC = 0x6907;
 // SHA-256 on rev1, SHA-512 on rev2
 const TLV_HASHES = { 0x10: 'SHA-256', 0x12: 'SHA-512' };
 const FLAGS_UNUSABLE = 0x04 | 0x08 | 0x10; // encrypted or non-bootable
+const FLAG_ROM_FIXED = 0x100;
 
 export const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -27,11 +30,13 @@ export async function readFirmware(file) {
     let soc = null;
     let installer = false;
     if (data[0] === 0x50 && data[1] === 0x4b) ({ data, soc, installer } = await imageFromPackage(data));
-    // a bare .bin does not name the SoC
-    soc ??= socOfImage(data);
-    const firmware = { fileName: file.name, data, soc, sha: await sha256(data), hash: await checkImage(data, soc) };
-    // update package for the firmware loader
-    if (installer) {
+    const { target, loader } = kindOfImage(data, soc);
+    const hash = await checkImage(data, target, loader);
+    const firmware = { fileName: file.name, data, target, sha: await sha256(data), hash };
+    if (loader) {
+      firmware.loaderHash = hash;
+    } else if (installer) {
+      // update package for the firmware loader
       firmware.loaderHash = await embeddedImageHash(data);
       if (!firmware.loaderHash) throw new Error('This update mode package does not hold an update mode image.');
     }
@@ -67,12 +72,12 @@ async function imageFromPackage(zip) {
   // e.g. "cool_s/nrf52840"
   if (board) {
     const name = String(board).split('/')[0];
-    const ofBoard = Object.keys(LAYOUTS).find((key) => LAYOUTS[key].board === name);
+    const ofBoard = Object.values(LAYOUTS).find((layout) => layout.board === name)?.soc;
     if (!ofBoard) throw new Error(`This package is for "${board}", not for the Cool-S badge.`);
     if (soc && soc !== ofBoard) throw new Error(`This package names board "${board}" and SoC "${soc}", which do not match.`);
     soc = ofBoard;
   }
-  if (soc && !LAYOUTS[soc]) throw new Error(`This package is for a Cool-S badge with "${soc}", which this page does not know.`);
+  if (soc && !Object.values(LAYOUTS).some((layout) => layout.soc === soc)) throw new Error(`This package is for a Cool-S badge with "${soc}", which this page does not know.`);
   if (!entries.has(file)) throw new Error('The package is missing its firmware image.');
   // update package for the firmware loader
   const installer = manifest.name === 'installer' || 'version_FW_LOADER' in files[0];
@@ -80,20 +85,25 @@ async function imageFromPackage(zip) {
   return { data: await unzip(zip, entries.get(file)), soc: soc ?? null, installer };
 }
 
-// Detects the SoC from the header size and reset vector.
-function socOfImage(data) {
-  if (data.length < 32) return null;
+// Detects the layout from the header and reset vector. soc is null for a bare .bin, which does not name it.
+function kindOfImage(data, soc) {
+  const unknown = { target: soc, loader: false };
+  if (data.length < 32) return unknown;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const headerSize = view.getUint16(8, true);
-  if (headerSize + 8 > data.length) return null;
+  if (headerSize + 8 > data.length) return unknown;
   const entry = view.getUint32(headerSize + 4, true);
-  for (const [soc, layout] of Object.entries(LAYOUTS)) {
-    const { slotStart, slotSize } = layout;
-    if (headerSize === layout.headerSize && entry >= slotStart + headerSize && entry < slotStart + slotSize) {
-      return soc;
-    }
+  // rev1's two layouts overlap, but only images of the large one name their address
+  const address = view.getUint32(16, true) & FLAG_ROM_FIXED ? view.getUint32(4, true) : null;
+  const within = (start, size) => entry >= start + headerSize && entry < start + size;
+  for (const [target, layout] of Object.entries(LAYOUTS)) {
+    const { slotStart, slotSize, loaderStart, loaderSize } = layout;
+    if (headerSize !== layout.headerSize || (soc && soc !== layout.soc)) continue;
+    if (loaderStart && address === loaderStart && within(loaderStart, loaderSize)) return { target, loader: true };
+    if (target === 'nrf52840' && address !== null) continue;
+    if (within(slotStart, slotSize)) return { target, loader: false };
   }
-  return null;
+  return unknown;
 }
 
 function zipEntries(zip) {
@@ -176,15 +186,16 @@ async function embeddedImageHash(data) {
   return null;
 }
 
-async function checkImage(data, soc) {
+async function checkImage(data, target, loader) {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   if (data.length < 32 || view.getUint32(0, true) !== IMAGE_MAGIC) {
     throw new Error('This is not a signed firmware image. Use the release .zip or a .signed.bin file.');
   }
-  const layout = LAYOUTS[soc];
+  const layout = LAYOUTS[target];
   if (!layout) throw new Error('This image was built for a different device or flash layout.');
-  const { slotStart, slotSize } = layout;
-  const maxImageSize = slotSize - layout.footer;
+  const slotStart = loader ? layout.loaderStart : layout.slotStart;
+  const slotSize = loader ? layout.loaderSize : layout.slotSize;
+  const maxImageSize = loader ? slotSize : slotSize - layout.footer;
   if (data.length > maxImageSize) {
     throw new Error(`This image is ${data.length - maxImageSize} bytes too large for the update slot.`);
   }

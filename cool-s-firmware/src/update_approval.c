@@ -2,11 +2,13 @@
  * Firmware updates have to be approved on the badge by pressing each button
  * twice, as SMP needs no pairing and the signing key is public.
  *
- * rev1: Both the first chunk of an upload and scheduling an image to boot need
- * approval. It is tied to the file's SHA-256, so interrupted uploads can resume.
+ * Two slots (rev1): Both the first chunk of an upload and scheduling an image
+ * to boot need approval. It is tied to the file's SHA-256, so interrupted
+ * uploads can resume.
  *
- * rev2: The application takes no images. Instead, restarting into the firmware
- * loader needs approval, after which the loader accepts any upload.
+ * Firmware loader (rev2, rev1's loader variant): The application takes no
+ * images. Instead, restarting into the firmware loader needs approval, after
+ * which the loader accepts any upload.
  */
 
 #include <errno.h>
@@ -27,6 +29,7 @@
 #include <zephyr/logging/log.h>
 
 #include "update_approval.h"
+#include "update_trial.h"
 
 LOG_MODULE_REGISTER(update_approval);
 
@@ -307,6 +310,7 @@ static enum mgmt_cb_return on_reset(uint32_t event, enum mgmt_cb_return prev_sta
 		*abort_more = true;
 		return MGMT_CB_ERROR_RC;
 	}
+	update_trial_clear_starts();
 
 	return MGMT_CB_OK;
 }

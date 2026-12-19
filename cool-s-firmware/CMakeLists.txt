@@ -36,7 +36,7 @@ else()
 endif()
 
 # USB recovery through the MCUboot of shipped badges (rev1)
-if(NOT CONFIG_RETENTION_BOOT_MODE)
+if(NOT CONFIG_RETENTION_BOOT_MODE OR CONFIG_BOARD_COOL_S_NRF52840_LOADER)
   target_sources(app PRIVATE src/usb_recovery.c)
 endif()
 
@@ -60,5 +60,13 @@ zephyr_compile_definitions(LUAI_MAXCCALLS=32)
 # Lets update_approval.c intercept boot_set_next()
 zephyr_ld_options(-Wl,--wrap=boot_set_next)
 target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
+
+if(CONFIG_BOARD_COOL_S_NRF52840_LOADER)
+  add_custom_target(check_swap_magic ALL
+    COMMAND ${CMAKE_COMMAND} -DIMAGE=${CMAKE_BINARY_DIR}/zephyr/${KERNEL_BIN_NAME}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_swap_magic.cmake
+  )
+  add_dependencies(check_swap_magic zephyr_final)
+endif()
 
 # NORDIC SDK APP END

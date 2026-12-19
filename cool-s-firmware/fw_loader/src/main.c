@@ -1,7 +1,8 @@
 /*
- * The rev2 badge's Bluetooth firmware loader, based on NCS's
+ * The badge's Bluetooth firmware loader, based on NCS's
  * samples/dfu/fw_loader/ble_mcumgr. MCUboot starts it when the application
- * asks for it or when there is no valid application.
+ * asks for it or when there is no valid application. On rev1 it always starts
+ * first, see field_boot.c.
  *
  * LEDs: breathing blue while waiting, progress in blue, green when complete.
  * Holding a face button restarts the badge, unless an upload is in progress.
@@ -20,6 +21,10 @@
 #include <zephyr/mgmt/mcumgr/transport/smp_bt.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/reboot.h>
+
+#ifdef CONFIG_BOARD_COOL_S_NRF52840_LOADER
+#include "field_boot.h"
+#endif
 
 #define STRIP_NODE	DT_ALIAS(led_strip)
 #define STRIP_LEN	DT_PROP(STRIP_NODE, chain_length)
@@ -131,6 +136,12 @@ static enum mgmt_cb_return on_upload(uint32_t event, enum mgmt_cb_return prev_st
 		const struct img_mgmt_upload_check *check = data;
 		const struct img_mgmt_upload_req *req = check->req;
 
+#ifdef CONFIG_BOARD_COOL_S_NRF52840_LOADER
+		if (req->off == 0 && !field_boot_accepts(req->img_data.value, req->img_data.len)) {
+			*rc = MGMT_ERR_EINVAL;
+			return MGMT_CB_ERROR_RC;
+		}
+#endif
 		if (req->off == 0) {
 			atomic_set(&upload_total, (atomic_val_t)req->size);
 			atomic_clear(&upload_complete);
@@ -139,6 +150,9 @@ static enum mgmt_cb_return on_upload(uint32_t event, enum mgmt_cb_return prev_st
 		atomic_set(&upload_done, (atomic_val_t)(req->off + req->img_data.len));
 		atomic_set(&upload_at, (atomic_val_t)k_uptime_get());
 	} else if (event == MGMT_EVT_OP_IMG_MGMT_DFU_PENDING) {
+#ifdef CONFIG_BOARD_COOL_S_NRF52840_LOADER
+		field_boot_confirm();
+#endif
 		atomic_set(&upload_complete, 1);
 	}
 
@@ -153,6 +167,9 @@ static struct mgmt_callback upload_callback = {
 /* Only checks the header, MCUboot does the real validation */
 static bool application_present(void)
 {
+#ifdef CONFIG_BOARD_COOL_S_NRF52840_LOADER
+	return field_boot_can_leave();
+#else
 	const struct flash_area *fa;
 	uint32_t magic = 0;
 
@@ -163,6 +180,7 @@ static bool application_present(void)
 	flash_area_close(fa);
 
 	return magic == IMAGE_MAGIC;
+#endif
 }
 
 static void fill(uint8_t r, uint8_t g, uint8_t b, size_t count)
@@ -284,6 +302,9 @@ static void use_own_address(void)
 
 int main(void)
 {
+#ifdef CONFIG_BOARD_COOL_S_NRF52840_LOADER
+	field_boot_init();
+#endif
 	k_work_init(&advertise_work, advertise);
 	mgmt_callback_register(&upload_callback);
 
@@ -300,6 +321,9 @@ int main(void)
 	}
 
 	for (;;) {
+#ifdef CONFIG_BOARD_COOL_S_NRF52840_LOADER
+		field_boot_alive();
+#endif
 		int64_t now = k_uptime_get();
 		bool updating = update_in_progress();
 		int64_t held_ms;

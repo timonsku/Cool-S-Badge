@@ -4,4 +4,7 @@ board:
   vendor: Diodes Delight
   socs:
   - name: nrf52840
+    variants:
+    # large application and Bluetooth firmware loader
+    - name: loader
 

@@ -2,6 +2,7 @@
  * USB recovery from the app on rev1. Its MCUboot only looks at the button when
  * RESETREAS is empty, which no software restart leaves behind. So the app
  * restarts, clears RESETREAS and jumps to MCUboot without another reset.
+ * The loader variant leaves the second half to fw_loader/src/field_boot.c.
  */
 #include "usb_recovery.h"
 
@@ -10,9 +11,11 @@
 #include <zephyr/sys/reboot.h>
 #include <cmsis_core.h>
 #include <hal/nrf_power.h>
+#ifndef CONFIG_BOARD_COOL_S_NRF52840_LOADER
 #include <pm_config.h>
+#endif
 
-/* shared with the format request in media_files.c */
+/* shared with the format request in media_files.c, has to match field_boot.c */
 #define RECOVERY_REGISTER 1
 #define RECOVERY_MAGIC 0xB0
 
@@ -22,6 +25,7 @@ void usb_recovery_reboot(void)
 	sys_reboot(SYS_REBOOT_WARM);
 }
 
+#ifndef CONFIG_BOARD_COOL_S_NRF52840_LOADER
 /* Before the kernel and drivers, so MCUboot finds the chip as after a reset */
 static int usb_recovery_enter(void)
 {
@@ -47,3 +51,4 @@ static int usb_recovery_enter(void)
 }
 
 SYS_INIT(usb_recovery_enter, EARLY, 0);
+#endif

@@ -33,6 +33,10 @@ jobs:
           - rev: rev1
             board: cool_s/nrf52840
             prefix: cool-s-firmware
+          # large firmware with a firmware loader
+          - rev: rev1-large
+            board: cool_s/nrf52840/loader
+            prefix: cool-s-rev1-large-firmware
           - rev: rev2
             board: cool_s_rev2/nrf54lm20a/cpuapp
             prefix: cool-s-rev2-firmware
@@ -104,14 +108,19 @@ jobs:
           REV: ${{ matrix.rev }}
         run: |
           mkdir out
-          # rev2 has no merged.hex, its images are separate
-          if [ ! -f build/merged.hex ]; then
-            python3 ncs/zephyr/scripts/build/mergehex.py -o build/merged.hex \
+          cp build/dfu_application.zip out/
+          if [ "$REV" = rev1-large ]; then
+            # no merged.hex, as its MCUboot is not the one badges have
+            cp build/fw_loader/zephyr/zephyr.signed.bin out/loader.bin
+          elif [ "$REV" = rev2 ]; then
+            # its images are separate
+            python3 ncs/zephyr/scripts/build/mergehex.py -o out/merged.hex \
               build/mcuboot/zephyr/zephyr.hex build/cool-s-firmware/zephyr/zephyr.signed.hex \
               build/fw_loader/zephyr/zephyr.signed.hex
             cp build/dfu_fw_loader_installer.zip out/
+          else
+            cp build/merged.hex out/
           fi
-          cp build/merged.hex build/dfu_application.zip out/
           date=$(git -C app log -1 --format=%cI)
           python3 - "$VERSION" "$GITHUB_SHA" "$date" "$REV" > out/version.json <<'EOF'
           import json, sys
@@ -145,10 +154,14 @@ jobs:
         run: |
           rev1=$(find out -mindepth 1 -maxdepth 1 -type d -name 'cool-s-firmware-*')
           rev2=$(find out -mindepth 1 -maxdepth 1 -type d -name 'cool-s-rev2-firmware-*')
+          large=$(find out -mindepth 1 -maxdepth 1 -type d -name 'cool-s-rev1-large-firmware-*')
           cp "$rev1/dfu_application.zip" "$NAME-dfu.zip"
           cp "$rev1/merged.hex" "$NAME-merged.hex"
+          cp "$large/dfu_application.zip" "$NAME-rev1-large.zip"
+          cp "$large/loader.bin" "$NAME-rev1-loader.bin"
           cp "$rev2/dfu_application.zip" "$NAME-rev2.zip"
           cp "$rev2/merged.hex" "$NAME-rev2-merged.hex"
           cp "$rev2/dfu_fw_loader_installer.zip" "$NAME-rev2-loader.zip"
           gh release upload "$GITHUB_REF_NAME" "$NAME-dfu.zip" "$NAME-merged.hex" \
+            "$NAME-rev1-large.zip" "$NAME-rev1-loader.bin" \
             "$NAME-rev2.zip" "$NAME-rev2-merged.hex" "$NAME-rev2-loader.zip" --clobber -R "$GITHUB_REPOSITORY"

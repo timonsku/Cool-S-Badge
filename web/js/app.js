@@ -15,7 +15,7 @@ class App extends EventTarget {
   needsPresses = false;
   // 'nrf52840' (rev1) or 'nrf54lm20a' (rev2)
   soc = null;
-  // firmware is installed through the Bluetooth firmware loader (rev2)
+  // firmware is installed through the Bluetooth firmware loader (rev2 and rev1's large firmware)
   fwLoader = false;
   // connected to the firmware loader
   inLoader = false;
@@ -29,6 +29,11 @@ class App extends EventTarget {
       this.ready = false;
       this.changed();
     });
+  }
+
+  // the kind of firmware this badge takes, a key of LAYOUTS
+  get target() {
+    return this.soc === 'nrf52840' && this.fwLoader ? 'nrf52840-loader' : this.soc;
   }
 
   changed() {

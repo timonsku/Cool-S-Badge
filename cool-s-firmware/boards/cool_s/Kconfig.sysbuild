@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# The loader variant has a single application slot, updated by a separate
+# Bluetooth firmware loader in slot1_partition.
+if BOARD_COOL_S_NRF52840_LOADER
+
+choice MCUBOOT_MODE
+	default MCUBOOT_MODE_FIRMWARE_UPDATER
+endchoice
+
+config MCUBOOT_MODE_FIRMWARE_UPDATER_BOOT_MODE_ENTRANCE
+	default y
+
+choice FIRMWARE_LOADER
+	default FIRMWARE_LOADER_IMAGE_COOL_S
+endchoice
+
+endif # BOARD_COOL_S_NRF52840_LOADER

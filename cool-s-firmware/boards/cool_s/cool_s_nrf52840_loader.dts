@@ -1,0 +1,61 @@
+/*
+ * Rev1 with a single large application and a Bluetooth firmware loader
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "cool_s_nrf52840.dts"
+
+/ {
+	chosen {
+		zephyr,boot-mode = &boot_mode0;
+	};
+};
+
+&gpregret1 {
+	status = "okay";
+
+	boot_mode0: boot_mode@0 {
+		compatible = "zephyr,retention";
+		status = "okay";
+		reg = <0x0 0x1>;
+	};
+};
+
+/delete-node/ &boot_partition;
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+	partitions {
+		/delete-property/ compatible;
+		ranges;
+
+		/* MCUboot and the storage stay where shipped badges have them */
+		boot_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "mcuboot";
+			reg = <0x0 DT_SIZE_K(72)>;
+		};
+
+		/* Bluetooth firmware loader, the image the shipped MCUboot starts */
+		slot1_partition: partition@12000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-1";
+			reg = <0x12000 DT_SIZE_K(128)>;
+		};
+
+		slot0_partition: partition@32000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x32000 DT_SIZE_K(696)>;
+		};
+
+		storage_partition: partition@e0000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0xe0000 DT_SIZE_K(128)>;
+		};
+	};
+};
