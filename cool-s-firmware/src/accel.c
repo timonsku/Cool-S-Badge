@@ -125,9 +125,14 @@ static void int1_handler(const struct device *port, struct gpio_callback *cb, ui
 	k_work_submit(&read_work);
 }
 
+static atomic_t powered_off;
+
 static void rearm(struct k_work *work)
 {
 	ARG_UNUSED(work);
+	if (atomic_get(&powered_off)) {
+		return;
+	}
 	gpio_pin_interrupt_configure_dt(&int1, GPIO_INT_LEVEL_ACTIVE);
 }
 
@@ -535,6 +540,25 @@ static int setup_events(void)
 	return 0;
 }
 
+void accel_power_off(void)
+{
+	struct k_work_sync sync;
+
+	if (!events_ready) {
+		return;
+	}
+	atomic_set(&powered_off, 1);
+	k_work_cancel_sync(&configure_work, &sync);
+	k_work_cancel_sync(&listen_switch_work, &sync);
+	k_work_cancel_delayable_sync(&listen_work, &sync);
+	k_work_cancel_delayable_sync(&rearm_work, &sync);
+	gpio_pin_interrupt_configure_dt(&int1, GPIO_INT_DISABLE);
+	k_work_cancel_sync(&read_work, &sync);
+	if (lis2dw12_data_rate_set(&ctx, LIS2DW12_XL_ODR_OFF) != 0) {
+		LOG_ERR("Could not turn the accelerometer off");
+	}
+}
+
 /* after the sensor driver */
 SYS_INIT(setup_events, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 
@@ -582,6 +606,10 @@ int accel_sound(float *mg)
 {
 	ARG_UNUSED(mg);
 	return -ENODEV;
+}
+
+void accel_power_off(void)
+{
 }
 
 #endif

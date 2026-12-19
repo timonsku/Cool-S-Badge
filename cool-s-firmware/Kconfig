@@ -4,6 +4,11 @@
 # SPDX-License-Identifier: LicenseRef-Nordic-5-Clause
 #
 
+# rev2's USB driver would hold up the boot until USB is plugged in, so
+# src/usb_serial.c enables USB then. Must come before Zephyr's own default.
+configdefault CDC_ACM_SERIAL_ENABLE_AT_BOOT
+	default n if UDC_DWC2
+
 source "Kconfig.zephyr"
 
 config BATTERY_LOG
@@ -37,17 +42,6 @@ config BADGE_ACCEL
 	help
 	  rev2: the LIS2DW12 behind the accel0 alias, read by accel() in Lua
 	  scripts (src/accel.c). Without it accel() returns nil.
-
-config BADGE_PMIC_SHIP_MODE
-	bool "Turn off through the PMIC's ship mode"
-	default y
-	depends on DT_HAS_NORDIC_NPM1300_REGULATOR_ENABLED
-	select REGULATOR
-	help
-	  rev2: turning the badge off puts the nPM1300 in ship mode, which
-	  disconnects the battery. The B1 button on the back, or plugging in USB,
-	  turns it on again. Without it, the SoC goes to System OFF and the
-	  buttons that can wake it do (rev1).
 
 # Lets the web UI start the firmware loader (rev2)
 configdefault MCUMGR_GRP_OS_RESET_BOOT_MODE

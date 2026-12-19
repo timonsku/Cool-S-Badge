@@ -94,4 +94,10 @@ void accel_listen(bool on);
 
 int accel_sound(float *mg);
 
+/*
+ * Stops sampling and the interrupt before System OFF, which movement would
+ * otherwise end. Only a reset turns it on again.
+ */
+void accel_power_off(void);
+
 #endif

@@ -35,6 +35,11 @@ else()
   target_sources(app PRIVATE src/battery.c)
 endif()
 
+# USB serial port that follows the USB voltage (rev2)
+if(CONFIG_CDC_ACM_SERIAL_INITIALIZE_AT_BOOT AND NOT CONFIG_CDC_ACM_SERIAL_ENABLE_AT_BOOT)
+  target_sources(app PRIVATE src/usb_serial.c)
+endif()
+
 # Leave out unused lodepng features to save flash
 target_compile_definitions(app PRIVATE
   LODEPNG_NO_COMPILE_ENCODER

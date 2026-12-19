@@ -21,6 +21,8 @@
 #include <zephyr/sys/reboot.h>
 #include <zephyr/input/input.h>
 #include <zephyr/sys/poweroff.h>
+#include <zephyr/drivers/timer/system_timer.h>
+#include <helpers/nrfx_reset_reason.h>
 
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/hci.h>
@@ -52,6 +54,7 @@
 #include "lua_anim.h"
 #include "badge_settings.h"
 #include "battery.h"
+#include "accel.h"
 
 #ifdef CONFIG_MCUMGR_GRP_STAT
 #include <zephyr/mgmt/mcumgr/grp/stat_mgmt/stat_mgmt.h>
@@ -304,10 +307,6 @@ static const struct gpio_dt_spec wakeup_buttons[] = {
 	WAKEUP_BUTTON(button2)
 	WAKEUP_BUTTON(button3)
 };
-
-#ifdef CONFIG_BADGE_PMIC_SHIP_MODE
-static const struct device *const pmic_regulators = DEVICE_DT_GET_ONE(nordic_npm1300_regulator);
-#endif
 
 #define GAMMA_VAL 2.0
 // #define DEVICE_TYPE 0x85 // 64x20
@@ -1386,9 +1385,10 @@ int save_gif_to_file(const char *filename, const uint8_t* gif_data, size_t gif_s
 	return rc;
 }
 
-static void power_off_now(void)
+// until a front button is pressed or USB is plugged in
+static void system_off(void)
 {
-	LOG_INF("Shutting down now...");
+	accel_power_off();
 	for (int i = 0; i < ARRAY_SIZE(wakeup_buttons); i++) {
 		int rc = gpio_pin_configure_dt(&wakeup_buttons[i], GPIO_INPUT);
 		if (rc == 0) {
@@ -1398,6 +1398,38 @@ static void power_off_now(void)
 			LOG_ERR("Could not configure wakeup button %d (%d)", i, rc);
 		}
 	}
+#ifdef CONFIG_NRF_GRTC_TIMER
+	// a pending kernel timer would wake the nRF54L
+	(void)irq_lock();
+	sys_clock_disable();
+#endif
+	sys_poweroff();
+}
+
+#ifdef CONFIG_BADGE_FUEL_GAUGE
+/*
+ * The nRF54LM20A also wakes when USB is unplugged, which should leave the badge
+ * off. The reset reasons add up until the next System OFF, so a later restart
+ * has more than this one.
+ */
+static void stay_off_after_unplugging(void)
+{
+	if (nrfx_reset_reason_get() != NRFX_RESET_REASON_VBUS_MASK) {
+		return;
+	}
+	// the voltage takes a moment to drop
+	for (int i = 0; i < 10; i++) {
+		if (!battery_usb_present()) {
+			system_off();
+		}
+		k_sleep(K_MSEC(20));
+	}
+}
+#endif
+
+static void power_off_now(void)
+{
+	LOG_INF("Shutting down now...");
 	lua_anim_stop();
 	badge_settings_flush();
 	int rc = fs_unmount(&littlefs_mnt);
@@ -1405,16 +1437,7 @@ static void power_off_now(void)
 		LOG_ERR("Error unmounting littlefs [%d]", rc);
 	}
 	k_yield();
-#ifdef CONFIG_BADGE_PMIC_SHIP_MODE
-	// disconnects the battery until B1 is pressed or USB is plugged in
-	rc = regulator_parent_ship_mode(pmic_regulators);
-	if (rc == 0) {
-		k_sleep(K_MSEC(500));
-	}
-	// still running, e.g. on USB
-	LOG_WRN("Ship mode did not turn the badge off (%d), System OFF instead", rc);
-#endif
-	sys_poweroff();
+	system_off();
 }
 
 // hold the top two buttons
@@ -1572,6 +1595,9 @@ int main(void)
 {
 	int err;
 	int rc;
+#ifdef CONFIG_BADGE_FUEL_GAUGE
+	stay_off_after_unplugging();
+#endif
 	regulator_enable(led_en);
 	LOG_INF("build time: " __DATE__ " " __TIME__);
 

@@ -23,6 +23,7 @@
 		zephyr,code-partition = &slot0_partition;
 		zephyr,ieee802154 = &ieee802154;
 		zephyr,boot-mode = &boot_mode0;
+		zephyr,console = &uart30;
 	};
 
 	aliases {
@@ -168,7 +169,7 @@ zephyr_udc0: &usbhs {
 /* USB serial port for console, shell and mcumgr */
 #include <../boards/common/usb/cdc_acm_serial.dtsi>
 
-/* Debug UART on J2 */
+/* Debug UART on J2 (TX P0.01, 115200 baud) */
 &uart30 {
 	status = "okay";
 	current-speed = <115200>;

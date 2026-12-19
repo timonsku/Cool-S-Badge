@@ -71,6 +71,14 @@ static int measure(struct measurement *m)
 	return 0;
 }
 
+bool battery_usb_present(void)
+{
+	struct measurement m;
+
+	/* on an error the badge should rather stay on */
+	return measure(&m) != 0 || m.vbus;
+}
+
 static int report_charge_state(int32_t chg)
 {
 	union nrf_fuel_gauge_ext_state_info_data info;
