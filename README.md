@@ -71,7 +71,7 @@ In Device Manager use "Test and Confirm". "Confirm only" makes an update permane
 
 Rev2: the button presses restart the badge into its firmware loader, which then takes the upload. The previous firmware is overwritten, so there is no going back by itself. If an update breaks off, the badge comes back to the loader until it gets complete firmware. In Device Manager, send a reset with the firmware loader boot mode (1), confirm on the badge, then connect to `LED_BLE_UPDATE` and upload.
 
-USB recovery works without any firmware running. On rev1 hold the top left button while the badge resets, on rev2 hold the "Boot" button (B2) on the back and press B1 for 10 sec to power-cycle the badge, then keep holding B2 for a few seconds. A restart without a power cycle does not enter it. This works with USB plugged in, and it works even when both the firmware and the Bluetooth firmware loader are broken. It shows up as a USB serial port for SMP tools such as mcumgr. On rev2, image 0 is the firmware and image 1 the loader.
+USB recovery works without any firmware running. On rev1 hold the top left button while plugging in power (e.g. without battery), on rev2 hold the "Boot" button on the back and press the Power Cycle button for 10+ sec to power-cycle the badge, then keep holding Boot for a few seconds. A restart without a power cycle does not enter it. This works with USB plugged in, and it works even when both the firmware and the Bluetooth firmware loader are broken. It shows up as a USB serial port for tools that support SMP/mcumgr. On rev2, image 0 is the firmware and image 1 the loader.
 
 How to set colors
 ----------------
@@ -93,10 +93,8 @@ iOS: https://apps.apple.com/us/app/ipixel-color/id1562961996
 Turn On/Off
 ----------------
 Hold the top two buttons for a second, until the LEDs go dark, then let go to turn off.
-Press a front button to turn it back on, on rev1 any except the top left one, on rev2 any of the four.
+Press a button to turn it back on, on rev1 any except the top left one, on rev2 any of the four.
 Firmware up to v0.6 used the bottom two buttons for this.
-
-On rev2, plugging in USB turns the badge back on as well, and unplugging it leaves the badge off.
 
 Buttons
 ----------------
@@ -114,7 +112,7 @@ Hold the bottom two for 3 seconds: the file that is showing becomes the default.
 
 Press the top two together and let go at once: the LEDs show the battery percentage for 3 seconds, all 30 LEDs from 95 % and fewer below, green from 60 %, yellow from 30 %, red below. All blue means USB power: the rev1 badge reads its battery from its supply voltage, so there is no reading while it is plugged in. The rev2 badge has a fuel gauge and shows its charge on USB as well. Holding them for a second turns the badge off instead. From firmware v0.11, pressing the bottom two together twice, like a double click, shows the battery as well. The web UI shows the battery next to the badge's name.
 
-Hold all four for 10 seconds: restart into USB recovery. On rev2 hold the "Boot" button on the back for 10 seconds instead, which restarts into the Bluetooth firmware loader.
+Hold all four for 10 seconds: restart into USB recovery (firmware newer than v0.12). Keep holding the top left button for a few more seconds after the red and blue blinking stops, otherwise the badge starts normally. On older firmware the badge only restarts, so hold the top left button while plugging in power instead. On rev2 hold the "Boot" button on the back for 10 seconds instead, which restarts into the Bluetooth firmware loader.
 
 Live drawings and pictures from the iPixel app are saved as png/ipixel.png, GIFs as gif/ipixel.gif, and become the default. Firmware up to v0.6 kept drawings in default.dat, the first start on newer firmware converts that file.
 

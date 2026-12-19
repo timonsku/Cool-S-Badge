@@ -55,6 +55,7 @@
 #include "badge_settings.h"
 #include "battery.h"
 #include "accel.h"
+#include "usb_recovery.h"
 
 #ifdef CONFIG_MCUMGR_GRP_STAT
 #include <zephyr/mgmt/mcumgr/grp/stat_mgmt/stat_mgmt.h>
@@ -1324,9 +1325,12 @@ void check_for_recovery_mode()
 #ifdef CONFIG_RETENTION_BOOT_MODE
 		// in case the button is released before MCUboot checks it
 		(void)bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
-#endif
 		k_yield();
 		sys_reboot(SYS_REBOOT_WARM);
+#else
+		k_yield();
+		usb_recovery_reboot();
+#endif
 	}
 #if RECOVERY_IS_FACE_BUTTON
 	bool held = button_held[BUTTON_TOP_RIGHT] && button_held[BUTTON_TOP_LEFT] &&
