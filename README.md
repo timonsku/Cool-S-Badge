@@ -125,15 +125,15 @@ Bootloader details
 
 The badge uses MCUboot for the bootloader. On rev1 and rev2 it has a Serial Recovery mode in case something goes horribly wrong which allows firmware download without the firmware running. On rev1 Bluetooth updates are only working if the firmware is running normally as MCUboot does not have the Bluetooth stack compiled in.
 
-Rev2 has only one firmware image and a separate Bluetooth firmware loader next to it (MCUboot's firmware loader mode, the loader is in [cool-s-firmware/fw_loader](cool-s-firmware/fw_loader)). Updates go through the loader, the badge's "update mode". The badge restarts into it, it takes the new firmware and restarts into that. It also starts by itself when there is no working firmware.
+Rev2 has only one firmware image and a separate Bluetooth firmware loader next to it (MCUboot's firmware loader mode, the loader is in [cool-s-firmware/fw_loader](cool-s-firmware/fw_loader)). Updates go through the loader. The badge restarts into it, it takes the new firmware and restarts into that. It also starts by itself when there is no working firmware.
 This is mostly to save a ton of space as you otherwise need dual slot updates to have BLE FOTA.
 
 It shows up as its own Bluetooth device, `LED_BLE_UPDATE`, with an address one above the badge's. The web UI asks to choose it once and finds it by itself from then on.
 
 The LEDs breathe blue while it waits, faster while connected, fill up in blue along the chain with the upload, and turn green once it is complete.
 
-Holding any face button for 3 seconds (the LEDs fill up in amber while you hold), or 5 minutes without a connection, restarts the badge into its firmware, if it has one. Neither works once an upload has begun until the new firmware is complete, the badge stays in update mode, also while the connection is lost (the progress then breathes), so the upload can resume.
-An upload that gets no data for 2 minutes is given up, and the badge waits for a fresh one, which starts again from the beginning. The old firmware is partly overwritten by then, so the badge stays in update mode until new firmware is installed.
+Holding any face button for 3 seconds (the LEDs fill up in amber while you hold), or 5 minutes without a connection, restarts the badge into its firmware, if it has one. Neither works once an upload has begun until the new firmware is complete, the badge stays in the loader, also while the connection is lost (the progress then breathes), so the upload can resume.
+An upload that gets no data for 2 minutes is given up, and the badge waits for a fresh one, which starts again from the beginning. The old firmware is partly overwritten by then, so the badge stays in the loader until new firmware is installed.
 
 The loader can be updated as well. `*-rev2-loader.zip` (`dfu_fw_loader_installer.zip` from a build) is installed through the loader like firmware, puts the new loader in place and leaves the badge in it, so the firmware has to be installed again after it. The web UI does both by itself when a release has a newer loader but loader updates are rare and unlikely, don't update that unless something appears to have corrupted, in which case going through USB recovery is probably the better idea.
 
@@ -141,7 +141,7 @@ Large firmware for rev1
 -----------------
 An optional build for rev1 with room for 712 KB of firmware instead of 413 KB. It gives up the second firmware slot and gets the same Bluetooth firmware loader as rev2, so updates go through `LED_BLE_UPDATE` and the previous firmware does not come back by itself. Files and settings stay.
 
-To switch, press "Upgrade this badge" in the web UI's Firmware tab, or choose `*-rev1-large.zip` there. It installs the loader first, asks for `LED_BLE_UPDATE` and then installs the firmware, about 2 minutes in total. If the web UI does not find the loader, install `*-rev1-loader.bin` first and the zip after it. If the switch breaks off, the badge either returns to its previous firmware when it restarts or waits in update mode for the rest.
+To switch, press "Upgrade this badge" in the web UI's Firmware tab, or choose `*-rev1-large.zip` there. It installs the loader first, asks for `LED_BLE_UPDATE` and then installs the firmware, about 2 minutes in total. If the web UI does not find the loader, install `*-rev1-loader.bin` first and the zip after it. If the switch breaks off, the badge either returns to its previous firmware when it restarts or waits in the loader for the rest.
 
 To start the loader without working firmware, hold the bottom two buttons for 3 seconds while the badge starts. It also starts after the firmware failed to start three times.
 

@@ -94,7 +94,7 @@ function compareVersions(a, b) {
 }
 
 const runningText = () => {
-  if (app.inLoader) return 'This badge is in update mode and waits for firmware.';
+  if (app.inLoader) return 'This badge is in its firmware loader and waits for firmware.';
   return app.version ? `This badge runs v${app.version}.` : 'This badge runs older firmware.';
 };
 
@@ -154,7 +154,7 @@ function update() {
   $('#fw-hash').textContent = active ? hexHash(active).slice(0, 16) : '–';
   let state = '–';
   // updates through the firmware loader need no confirmation
-  if (app.ready && app.inLoader) state = 'Update mode, waiting for firmware';
+  if (app.ready && app.inLoader) state = 'Firmware loader, waiting for firmware';
   else if (active) state = app.fwLoader ? 'Running' : active.confirmed ? 'Confirmed' : 'On trial';
   $('#fw-state').textContent = state;
 
@@ -196,7 +196,7 @@ async function selectFile(file) {
 
 const KEEP_NEARBY = 'This takes a few minutes. Keep the badge powered and nearby, and keep this page open.';
 
-const SWITCH_TO_LARGE = 'This badge gets the large firmware, with update mode in place of the second firmware slot. ' +
+const SWITCH_TO_LARGE = 'You are about to install a firmware loader in place of the second firmware slot. ' +
   'Files and settings stay. Going back to the normal firmware needs USB recovery.';
 
 // loaderPackage: firmware loader to install first
@@ -238,12 +238,12 @@ async function install(firmware, title = 'Update the firmware?', message = KEEP_
       }
       if (switching && !firmware.loaderHash) {
         image = loaderPackage ?? (await publishedLoader());
-        if (!image) throw new Error('The large firmware needs update mode. Install the -rev1-loader.bin file first.');
+        if (!image) throw new Error('The large firmware needs its firmware loader. Install the -rev1-loader.bin file first.');
       }
       let images = await app.badge.images();
 
       if (!images.some(inOtherSlot)) {
-        await uploadResumable(image, signal, switching ? 'the update mode' : 'firmware');
+        await uploadResumable(image, signal, switching ? 'the firmware loader' : 'firmware');
         uploadedNow = true;
         setStatus('Checking the uploaded image…', { progress: null });
         images = await app.badge.images();
@@ -284,13 +284,13 @@ async function continueInLoader(firmware, signal) {
   }
   app.ready = false;
   app.changed();
-  setStatus('Installing the update mode. The badge restarts, which takes about 40 seconds…', { progress: null });
+  setStatus('Installing the firmware loader. The badge restarts, which takes about 40 seconds…', { progress: null });
   await sleep(SWAP_TIME);
   app.smp.disconnect();
   await switchToLoader(badge, signal);
 
   if (firmware.loaderHash) {
-    setStatus('The badge is in update mode. Install the large firmware now, or it returns to its previous firmware ' +
+    setStatus('The badge is in its firmware loader. Install the large firmware now, or it returns to its previous firmware ' +
       'after 5 minutes without a connection.', { kind: 'success' });
     return;
   }
@@ -317,7 +317,7 @@ async function installWithLoader(firmware, signal, loaderPackage) {
     }
     app.ready = false;
     app.changed();
-    setStatus('The badge restarts into update mode…', { progress: null });
+    setStatus('The badge restarts into its firmware loader…', { progress: null });
     // wait for the restart
     await sleep(RETRY_DELAY);
     app.smp.disconnect();
@@ -326,7 +326,7 @@ async function installWithLoader(firmware, signal, loaderPackage) {
 
   if (firmware.loaderHash) {
     await updateLoader(firmware, signal);
-    setStatus('The update mode is updated. The badge stays in it until it gets firmware: install that now.',
+    setStatus('The firmware loader is updated. The badge stays in it until it gets firmware: install that now.',
       { kind: 'success' });
     return;
   }
@@ -382,19 +382,19 @@ async function switchToLoader(badge, signal) {
   rememberPartners(badge, loader);
   app.smp.use(loader);
   if (!(await reconnect(signal, RESTART_TIMEOUT)) || !app.inLoader) {
-    throw new Error('Could not connect to the update mode. Press Connect, choose LED_BLE_UPDATE and install again.');
+    throw new Error('Could not connect to the firmware loader. Press Connect, choose LED_BLE_UPDATE and install again.');
   }
 }
 
 // The device picker needs a click, so wait for the prompt's button.
 function askForLoader(signal) {
-  setStatus('Waiting for the update mode to be chosen…', { progress: null });
+  setStatus('Waiting for the firmware loader to be chosen…', { progress: null });
   const prompt = $('#loader-prompt');
   prompt.hidden = false;
   prompt.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   return new Promise((resolve, reject) => {
     loaderChosen = resolve;
-    signal.addEventListener('abort', () => reject(new Error('Stopped waiting for the update mode.')), { once: true });
+    signal.addEventListener('abort', () => reject(new Error('Stopped waiting for the firmware loader.')), { once: true });
   }).finally(() => {
     loaderChosen = null;
     prompt.hidden = true;
@@ -403,7 +403,7 @@ function askForLoader(signal) {
 
 // Installs a new firmware loader and restarts into it.
 async function updateLoader(pkg, signal) {
-  await uploadResumable(pkg, signal, 'the update mode');
+  await uploadResumable(pkg, signal, 'the firmware loader');
   try {
     await app.badge.reset();
   } catch (error) {
@@ -411,16 +411,16 @@ async function updateLoader(pkg, signal) {
   }
   app.ready = false;
   app.changed();
-  setStatus('Installing the new update mode. The badge restarts…', { progress: null });
+  setStatus('Installing the new firmware loader. The badge restarts…', { progress: null });
   await sleep(RETRY_DELAY);
   app.smp.disconnect();
   // the address stays the same
   if (!(await reconnect(signal, RESTART_TIMEOUT)) || !app.inLoader) {
     const buttons = app.target === LARGE ? 'its bottom two buttons' : 'the Boot button on its back';
-    throw new Error(`The badge did not come back in update mode. Hold ${buttons} while it ` +
+    throw new Error(`The badge did not come back in its firmware loader. Hold ${buttons} while it ` +
       'restarts, then press Connect and choose LED_BLE_UPDATE.');
   }
-  if (installedLoaderHash() !== toHex(pkg.loaderHash)) throw new Error('The update mode was not replaced. Try again.');
+  if (installedLoaderHash() !== toHex(pkg.loaderHash)) throw new Error('The firmware loader was not replaced. Try again.');
 }
 
 async function reconnect(signal, timeout) {
@@ -567,7 +567,7 @@ async function installPublished(entry, title, message, target) {
       if (pkg.loaderHash && toHex(pkg.loaderHash) !== installedLoaderHash()) loaderPackage = pkg;
     } catch (error) {
       // continue with the installed firmware loader
-      notify(`Could not get the new update mode: ${error.message}`, 'error');
+      notify(`Could not get the new firmware loader: ${error.message}`, 'error');
     }
   }
 
@@ -600,7 +600,7 @@ export async function checkUpdateResult(signal) {
 
   if (app.fwLoader) {
     if (app.inLoader) {
-      setStatus('The badge is still in update mode: the new firmware did not start. Install it again.', { kind: 'error' });
+      setStatus('The badge is still in its firmware loader: the new firmware did not start. Install it again.', { kind: 'error' });
     } else if (hexHash(activeImage()) === expected) {
       setStatus('Update complete. The badge is running the new firmware.', { kind: 'success' });
       notify('Firmware updated.', 'success');

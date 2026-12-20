@@ -125,7 +125,7 @@ async function open() {
       app.smp.remember(true);
       if (app.inLoader) {
         selectMainTab($('#tab-firmware'));
-        notify('The badge is in update mode and waits for firmware. Install it on the Firmware Update tab.');
+        notify('The badge is in its firmware loader and waits for firmware. Install it on the Firmware Update tab.');
       }
       await checkUpdateResult();
     } catch (error) {

@@ -6,7 +6,7 @@ export const LAYOUTS = {
   // from cool-s-firmware/pm_static.yml
   nrf52840: { name: 'rev1 (nRF52840)', soc: 'nrf52840', board: 'cool_s', slotStart: 0x12000, slotSize: 0x67000, footer: 0x2000, headerSize: 0x200 },
   // from cool_s_nrf52840_loader.dts
-  'nrf52840-loader': { name: 'rev1 (nRF52840) large firmware', soc: 'nrf52840', board: 'cool_s', slotStart: 0x32000, slotSize: 0xae000, footer: 0x20, headerSize: 0x200, loaderStart: 0x12000, loaderSize: 0x20000 },
+  'nrf52840-loader': { name: 'rev1 (nRF52840), large firmware', soc: 'nrf52840', board: 'cool_s', slotStart: 0x32000, slotSize: 0xae000, footer: 0x20, headerSize: 0x200, loaderStart: 0x12000, loaderSize: 0x20000 },
   // from cool_s_rev2_nrf54lm20a_cpuapp.dts
   nrf54lm20a: { name: 'rev2 (nRF54LM20A)', soc: 'nrf54lm20a', board: 'cool_s_rev2', slotStart: 0x12000, slotSize: 0x14b000, footer: 0, headerSize: 0x800 },
 };
@@ -38,7 +38,7 @@ export async function readFirmware(file) {
     } else if (installer) {
       // update package for the firmware loader
       firmware.loaderHash = await embeddedImageHash(data);
-      if (!firmware.loaderHash) throw new Error('This update mode package does not hold an update mode image.');
+      if (!firmware.loaderHash) throw new Error('This firmware loader package does not hold a firmware loader image.');
     }
     return firmware;
   } catch (error) {

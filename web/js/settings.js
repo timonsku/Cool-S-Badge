@@ -136,7 +136,7 @@ function update() {
 
   $('#settings-unsupported').hidden = !(app.ready && legacy());
   $('#settings-disconnected').hidden = app.ready;
-  $('#settings-board').textContent = app.ready && app.soc ? (LAYOUTS[app.soc]?.name ?? app.soc) : '–';
+  $('#settings-board').textContent = app.ready && app.soc ? (LAYOUTS[app.target]?.name ?? app.target) : '–';
 
   const slider = $('#settings-brightness');
   slider.disabled = !connected;
