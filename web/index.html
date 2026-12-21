@@ -490,7 +490,7 @@
       </div>
       <pre id="serial-output" class="console serial-output" tabindex="0" aria-label="What the badge prints over USB"></pre>
 
-      <h2>3. Reinstall the firmware</h2>
+      <h2>3. Reinstall the firmware or exit recovery</h2>
       <p id="recovery-needed" class="hint">This becomes available once a badge in USB recovery is connected.</p>
       <div id="recovery-choice" hidden>
         <div class="row">
@@ -505,6 +505,10 @@
           A rev1 badge with the large firmware goes back to the normal firmware with this. To keep the large one, install
           its firmware loader here and then the large firmware on the Firmware Update tab.
         </p>
+        <div class="recovery-leave">
+          <p>Entered USB recovery by accident? Start the firmware on the badge again without installing anything.</p>
+          <button id="recovery-leave" type="button" disabled>Exit recovery</button>
+        </div>
       </div>
       <div class="progress">
         <p id="recovery-status" class="status" role="status"></p>

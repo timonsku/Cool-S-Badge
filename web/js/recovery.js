@@ -24,8 +24,8 @@ let log = null;
 let mode = null;
 let soc = null;
 let installing = false;
-// the badge was restarted into new firmware and has not come back yet
-let restarted = false;
+// the badge was restarted and has not come back yet, 'installed' or 'left'
+let restarted = null;
 let picked = null;
 let selection = 0;
 
@@ -70,6 +70,7 @@ function update() {
   $('#recovery-file-row').hidden = !fromFile;
   $('#recovery-file').disabled = installing;
   $('#recovery-install').disabled = !ready || installing || (fromFile && !picked);
+  $('#recovery-leave').disabled = !ready || installing;
   $('#recovery-large').hidden = soc !== 'nrf52840';
 }
 
@@ -95,9 +96,15 @@ async function probe() {
     listSources();
   }
   if (restarted && mode !== 'silent') {
-    restarted = false;
-    if (mode === 'firmware') setStatus('Done. The badge is running its firmware again.', { kind: 'success' });
-    else setStatus('The firmware is installed, but the badge is in USB recovery again. Let go of its buttons and restart it.', { kind: 'error' });
+    const installed = restarted === 'installed';
+    restarted = null;
+    if (mode === 'firmware') {
+      setStatus(installed ? 'Done. The badge is running its firmware again.' : 'The badge left USB recovery and is running its firmware.',
+        { kind: 'success' });
+    } else {
+      setStatus(`${installed ? 'The firmware is installed, but the badge' : 'The badge'} is in USB recovery again. ` +
+        'Let go of its buttons and restart it.', { kind: 'error' });
+    }
   } else if (mode === 'recovery') {
     setStatus('');
   }
@@ -216,12 +223,35 @@ async function install() {
       setStatus('The firmware loader is installed. Now press Connect at the top, choose LED_BLE_UPDATE and install the ' +
         'firmware on the Firmware Update tab.', { kind: 'success' });
     } else {
-      restarted = true;
+      restarted = 'installed';
       setStatus('Installed. The badge restarts with its new firmware…', { kind: 'success' });
     }
   } catch (error) {
     log.mark('reinstalling failed');
     setStatus(`Reinstalling failed. ${error.message} The badge can still enter USB recovery, so you can try again.`, { kind: 'error' });
+  } finally {
+    installing = false;
+    update();
+  }
+}
+
+// Restarts into the installed firmware.
+async function leave() {
+  if (mode !== 'recovery' || installing) return;
+  installing = true;
+  update();
+  try {
+    log.mark('leaving USB recovery');
+    try {
+      await serial.request(WRITE, 0, 5);
+    } catch (error) {
+      // the port may close before the answer arrives
+      if (serial.connected) throw error;
+    }
+    restarted = 'left';
+    setStatus('The badge restarts. Without working firmware, rev2 starts its Bluetooth firmware loader instead.');
+  } catch (error) {
+    setStatus(`Could not leave USB recovery. ${error.message}`, { kind: 'error' });
   } finally {
     installing = false;
     update();
@@ -261,6 +291,7 @@ export function setupRecovery() {
   $('#recovery-source').addEventListener('change', update);
   $('#recovery-file').addEventListener('change', ({ target }) => pickFile(target.files[0]));
   $('#recovery-install').addEventListener('click', install);
+  $('#recovery-leave').addEventListener('click', leave);
   window.addEventListener('beforeunload', (event) => {
     if (installing) event.preventDefault();
   });

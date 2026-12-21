@@ -686,3 +686,5 @@ dialog p { overflow-wrap: anywhere; }
   flex: 1 1 260px; min-width: 0; max-width: 460px; min-height: 40px; padding: 6px 10px;
   border: 2px solid var(--ink); border-radius: 4px; background: var(--mask); color: var(--ink); font: inherit;
 }
+.recovery-leave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.recovery-leave p { flex: 1 1 260px; margin: 0; }
