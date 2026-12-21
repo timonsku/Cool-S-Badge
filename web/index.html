@@ -62,6 +62,7 @@
       <button id="tab-console" type="button" role="tab" aria-selected="false" aria-controls="panel-console" tabindex="-1">Console</button>
       <button id="tab-settings" type="button" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1">Settings</button>
       <button id="tab-firmware" type="button" role="tab" aria-selected="false" aria-controls="panel-firmware" tabindex="-1">Firmware<span class="tab-long"> Update</span></button>
+      <button id="tab-recovery" type="button" role="tab" aria-selected="false" aria-controls="panel-recovery" tabindex="-1">Recovery</button>
     </div>
 
     <div id="panels" class="panels">
@@ -431,6 +432,83 @@
           It has not been tested like a release. <span id="fw-dev-fallback">If it fails to start, the badge returns to its current firmware.</span>
         </p>
         <button id="fw-dev-install" type="button">Flash latest commit</button>
+      </div>
+    </section>
+
+    <section id="panel-recovery" class="board" role="tabpanel" aria-labelledby="tab-recovery" hidden>
+      <p class="recovery-intro">
+        Reinstall the firmware over a USB cable when the badge no longer starts or cannot be updated over Bluetooth.
+        You can also just watch what the badge prints, which needs no recovery. Files and settings stay on the badge.
+      </p>
+      <p id="serial-unsupported" class="banner" hidden>
+        This browser has no Web Serial. Use Chrome or Edge on a computer with Windows, macOS, Linux or ChromeOS.
+      </p>
+
+      <h2>1. Enter USB recovery</h2>
+      <p class="hint">
+        Skip this step to only see the log. Rev2 has a Boot and a Power Cycle button on its back, rev1 has only the four
+        buttons on its front.
+      </p>
+      <div class="recovery-guides">
+        <article>
+          <h3>Rev1, firmware still works</h3>
+          <ol>
+            <li>Plug the badge into this computer.</li>
+            <li>Hold <strong>all four buttons</strong> for 10 seconds. The LEDs blink red and blue.</li>
+            <li>When the blinking stops, keep holding the <strong>top left button</strong> for a few more seconds.</li>
+          </ol>
+          <p class="hint">Needs firmware newer than v0.12. Older firmware only restarts, so use the way for a badge where nothing works.</p>
+        </article>
+        <article>
+          <h3>Rev1, nothing works</h3>
+          <ol>
+            <li>Unplug USB and disconnect the battery, so that the badge has no power at all.</li>
+            <li>Hold the <strong>top left button</strong>.</li>
+            <li>Plug the badge into this computer while you hold it, and let go after a few seconds.</li>
+          </ol>
+          <p class="hint">In recovery, the red LED on the Pro Micro board lights up.</p>
+        </article>
+        <article>
+          <h3>Rev2, working or not</h3>
+          <ol>
+            <li>Plug the badge into this computer.</li>
+            <li>Hold the <strong>Boot</strong> button on the back.</li>
+            <li>While you hold it, press <strong>Power Cycle</strong> for at least 10 seconds, then let go of Power Cycle.</li>
+            <li>Keep holding Boot for a few more seconds.</li>
+          </ol>
+          <p class="hint">Holding only Boot starts the Bluetooth firmware loader instead.</p>
+        </article>
+      </div>
+
+      <h2>2. Connect over USB</h2>
+      <div class="row">
+        <button id="serial-connect" type="button" class="primary">Connect over USB</button>
+        <button id="serial-disconnect" type="button" hidden>Disconnect</button>
+        <span id="serial-status" class="hint serial-status" role="status"></span>
+        <button id="serial-clear" type="button" disabled>Clear</button>
+        <button id="serial-download" type="button" disabled>Download .txt</button>
+      </div>
+      <pre id="serial-output" class="console serial-output" tabindex="0" aria-label="What the badge prints over USB"></pre>
+
+      <h2>3. Reinstall the firmware</h2>
+      <p id="recovery-needed" class="hint">This becomes available once a badge in USB recovery is connected.</p>
+      <div id="recovery-choice" hidden>
+        <div class="row">
+          <select id="recovery-source" aria-label="Firmware to install" autocomplete="off"></select>
+          <button id="recovery-install" type="button" class="primary" disabled>Reinstall firmware</button>
+        </div>
+        <div id="recovery-file-row" class="row" hidden>
+          <input id="recovery-file" type="file" accept=".zip,.bin" aria-label="Firmware file">
+        </div>
+        <p id="recovery-error" class="banner error" role="alert" hidden></p>
+        <p id="recovery-large" class="hint">
+          A rev1 badge with the large firmware goes back to the normal firmware with this. To keep the large one, install
+          its firmware loader here and then the large firmware on the Firmware Update tab.
+        </p>
+      </div>
+      <div class="progress">
+        <p id="recovery-status" class="status" role="status"></p>
+        <progress id="recovery-bar" max="1" aria-label="Reinstall progress" hidden></progress>
       </div>
     </section>
 

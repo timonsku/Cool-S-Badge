@@ -27,6 +27,9 @@ The Code tab is an editor for LED animation scripts in Lua, see "Lua scripts" be
 
 The Console tab shows the Zephyr log.
 
+The Recovery tab shows the badge's log over a USB cable and reinstalls the firmware through USB recovery, with a guide on how to enter it. It needs Web Serial support in your browser. These days that even works in Firefox.
+No real option on mobile though.
+
 "Download backup" saves every file on the badge as a .zip laid out as on its storage: `settings.cbor` (`settings.json` up to v0.7, which newer firmware ignores), `default.gif`, `default.png`, `default.lua`, `gif/`, `png/`, `lua/` and anything else there is (hidden temporary files are left out). "Restore backup" writes such a .zip back, for example after the storage was erased. Files on the badge with other names are kept but you might want to delete old unused files to save storage.
 
 A zip of the unpacked backup folder created on your computer also restores, there is nothing special about the zip archive. Restart the badge afterwards to load restored settings. Firmware older than v0.7 can only back up and restore the files named above in the root and in the `gif` and `png` folders.
@@ -71,7 +74,7 @@ In Device Manager use "Test and Confirm". "Confirm only" makes an update permane
 
 Rev2: the button presses restart the badge into its firmware loader, which then takes the upload. The previous firmware is overwritten, so there is no going back by itself. If an update breaks off, the badge comes back to the loader until it gets complete firmware. In Device Manager, send a reset with the firmware loader boot mode (1), confirm on the badge, then connect to `LED_BLE_UPDATE` and upload.
 
-USB recovery works without any firmware running. On rev1 hold the top left button while plugging in power (e.g. without battery), on rev2 hold the "Boot" button on the back and press the Power Cycle button for 10+ sec to power-cycle the badge, then keep holding Boot for a few seconds. A restart without a power cycle does not enter it. This works with USB plugged in, and it works even when both the firmware and the Bluetooth firmware loader are broken. It shows up as a USB serial port for tools that support SMP/mcumgr. On rev2, image 0 is the firmware and image 1 the loader.
+USB recovery works without any firmware running. On rev1 hold the top left button while plugging in power (e.g. without battery), on rev2 hold the "Boot" button on the back and press the Power Cycle button for 10+ sec to power-cycle the badge, then keep holding Boot for a few seconds. A restart without a power cycle does not enter it. This works with USB plugged in, and it works even when both the firmware and the Bluetooth firmware loader are broken. The web UI's Recovery tab then reinstalls the firmware. It shows up as a USB serial port, so other tools that support SMP/mcumgr work as well. On rev2, image 0 is the firmware and image 2 the loader.
 
 How to set colors
 ----------------

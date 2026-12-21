@@ -671,3 +671,18 @@ dialog p { overflow-wrap: anywhere; }
 .accel-settings h3 { margin: 16px 0 4px; font-size: 15px; color: var(--muted); }
 .accel-settings label { display: block; margin-top: 6px; }
 .accel-settings .slider output { min-width: 8ch; }
+
+/* Recovery tab */
+.recovery-intro { margin-top: 0; }
+.recovery-guides { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 12px 0 28px; }
+.recovery-guides article { padding: 12px 14px; border: 2px solid var(--line); border-radius: 6px; }
+.recovery-guides h3 { margin: 0 0 8px; font-size: 16px; }
+.recovery-guides ol { margin: 0; padding-left: 20px; }
+.recovery-guides li { margin: 6px 0; }
+.recovery-guides .hint { margin-bottom: 0; }
+.serial-status { flex: 1 1 260px; margin: 0; }
+.serial-output { margin-bottom: 28px; }
+#recovery-source {
+  flex: 1 1 260px; min-width: 0; max-width: 460px; min-height: 40px; padding: 6px 10px;
+  border: 2px solid var(--ink); border-radius: 4px; background: var(--mask); color: var(--ink); font: inherit;
+}

@@ -6,6 +6,7 @@ import { setupCode } from './code.js';
 import { setupSettings, loadSettings, resetSettings } from './settings.js';
 import { setupBattery } from './battery.js';
 import { setupConsole, connectConsole } from './console.js';
+import { setupRecovery } from './recovery.js';
 import { setupUpdate, isUpdating, stopWaiting, loadFirmwareState, checkUpdateResult, updateRemote } from './update.js';
 
 let connecting = false;
@@ -26,6 +27,7 @@ const showCode = setupCode();
 const showSettings = setupSettings();
 setupBattery();
 const showConsole = setupConsole();
+const showRecovery = setupRecovery();
 // reconnected after an update
 setupUpdate(async () => {
   await loadMedia();
@@ -42,6 +44,7 @@ const selectMainTab = setupTabs($('#main-tabs'), (tab) => {
       if (tab.id === 'tab-code') showCode();
       if (tab.id === 'tab-settings') showSettings();
       if (tab.id === 'tab-console') showConsole();
+      if (tab.id === 'tab-recovery') showRecovery();
     });
   }
   if (tab.id === 'tab-draw') showDraw();
@@ -191,7 +194,8 @@ const currentTab = () => $('#main-tabs [aria-selected="true"]')?.id;
 
 function updateOffline() {
   const tab = currentTab();
-  const shown = !app.ready && !isUpdating() && !putAside.has(tab);
+  // the Recovery tab uses USB
+  const shown = !app.ready && !isUpdating() && !putAside.has(tab) && tab !== 'tab-recovery';
   $('#offline').hidden = !shown;
   for (const panel of document.querySelectorAll('#panels > section')) panel.inert = shown;
   $('#offline-dismiss').hidden = !OFFLINE_OPTIONAL.has(tab);

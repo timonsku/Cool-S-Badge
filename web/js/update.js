@@ -36,7 +36,7 @@ const PARTNERS_KEY = 'cool-s-loaders';
 
 const hexHash = (image) => (image?.hash ? toHex(image.hash) : '');
 // The package for this badge's revision. Older manifests only have file, for rev1.
-const fileFor = (entry, target = app.target ?? 'nrf52840') =>
+export const fileFor = (entry, target = app.target ?? 'nrf52840') =>
   entry?.files?.[target] ?? (target === 'nrf52840' ? entry?.file : null);
 // rev1's large firmware replaces the two firmware slots with a firmware loader and one larger slot
 const LARGE = 'nrf52840-loader';
@@ -50,6 +50,7 @@ const activeImage = () => app.images.find((image) => image.active);
 const installedLoaderHash = () => hexHash(app.inLoader ? activeImage() : app.images.find((image) => image.slot === 1));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export const published = () => manifest;
 export const isUpdating = () => updating !== null;
 export const stopWaiting = () => updating?.abort();
 
@@ -527,7 +528,7 @@ async function waitUntilConfirmed(text, signal) {
   return false;
 }
 
-async function downloadFirmware(file) {
+export async function downloadFirmware(file) {
   const response = await fetch(file, { cache: 'no-cache' });
   if (!response.ok) throw new Error(`The download failed (HTTP ${response.status}).`);
   return readFirmware(new File([await response.blob()], file.split('/').pop()));
