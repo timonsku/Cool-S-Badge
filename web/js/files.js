@@ -2,9 +2,9 @@
 
 import { app } from './app.js';
 import { $, el, notify, confirmDialog, promptDialog } from './dom.js';
-import { FORMATS, blocksFor, formatBytes } from './formats.js';
+import { DEFAULTS, FORMATS, blocksFor, formatBytes } from './formats.js';
 import {
-  refreshMedia, showFile, storageInfo, fileManagerSupported, singleDefault, defaultFor, defaultKind, makeDefault,
+  filesOn, refreshMedia, showFile, storageInfo, fileManagerSupported, singleDefault, defaultFor, defaultKind, makeDefault,
 } from './media.js';
 import { editScript } from './code.js';
 import { editImage } from './draw.js';
@@ -14,7 +14,7 @@ const RESERVED_BLOCKS = 2;
 // CONFIG_MCUMGR_GRP_FS_PATH_LEN minus the mount point
 const MAX_PATH = 64 - '/lfs1/'.length;
 // ask before deleting these
-const IMPORTANT = new Set(['settings.cbor', ...Object.keys(FORMATS).map((folder) => `default.${folder}`)]);
+const IMPORTANT = new Set(['settings.cbor', ...DEFAULTS]);
 const utf8 = new TextEncoder();
 
 // current folder relative to the root
@@ -120,9 +120,9 @@ function renderEntry(entry) {
       actions.push(button('Make default', `Make ${entry.name} the ${label}`, () => makeDefault(kind, path)));
     }
     // media files open in the Draw or Code tab
-    const [, folder] = path.match(/^(gif|png|lua)\/[^/]+$/) ?? [];
-    if (folder && FORMATS[folder].extension.test(entry.name)) {
-      const edit = () => (folder === 'lua' ? editScript(entry.name) : editImage(folder, entry.name));
+    const [, folder] = path.match(/^([^/]+)\/[^/]+$/) ?? [];
+    if (Object.hasOwn(FORMATS, folder ?? '') && filesOn(folder) && FORMATS[folder].extension.test(entry.name)) {
+      const edit = () => (FORMATS[folder].script ? editScript(folder, entry.name) : editImage(folder, entry.name));
       actions.push(button('Show', `Show ${entry.name} on the badge`, () => showFile(folder, entry.name), { browse: true }));
       actions.push(button('Edit', `Edit ${entry.name}`, edit, { browse: true }));
     }

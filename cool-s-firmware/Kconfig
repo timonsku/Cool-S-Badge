@@ -43,6 +43,25 @@ config BADGE_ACCEL
 	  rev2: the LIS2DW12 behind the accel0 alias, read by accel() in Lua
 	  scripts (src/accel.c). Without it accel() returns nil.
 
+config BADGE_PYTHON
+	bool "Python scripts"
+	default y
+	depends on SOC_NRF54LM20A || BOARD_COOL_S_NRF52840_LOADER
+	select DEVICE_DT_METADATA
+	select I2C if SOC_NRF54LM20A
+	select THREAD_STACK_INFO
+	help
+	  rev2 and rev1's large firmware: MicroPython runs the scripts in the
+	  py folder (src/py_anim.c), next to the Lua ones. The two-slot rev1
+	  firmware lacks the flash for it.
+
+config BADGE_SCRIPT_HEAP_SIZE
+	int "Memory for scripts, in bytes"
+	default 262144 if BADGE_PYTHON && SOC_NRF54LM20A
+	default 40960
+	help
+	  Shared by Lua and Python, Lua uses at most 40 KB of it.
+
 # Lets the web UI start the firmware loader (rev2)
 configdefault MCUMGR_GRP_OS_RESET_BOOT_MODE
 	default y if MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER

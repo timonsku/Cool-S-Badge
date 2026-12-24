@@ -22,6 +22,7 @@ target_sources(app PRIVATE
   src/preview.c
   src/update_approval.c
   src/update_trial.c
+  src/script.c
   src/lua_anim.c
   src/badge_settings.c
   src/nus_console.c
@@ -45,6 +46,13 @@ if(CONFIG_CDC_ACM_SERIAL_INITIALIZE_AT_BOOT AND NOT CONFIG_CDC_ACM_SERIAL_ENABLE
   target_sources(app PRIVATE src/usb_serial.c)
 endif()
 
+# Python scripts
+if(CONFIG_BADGE_PYTHON)
+  add_subdirectory(micropython)
+  target_sources(app PRIVATE src/py_anim.c)
+  target_link_libraries(app PRIVATE micropython)
+endif()
+
 # Leave out unused lodepng features to save flash
 target_compile_definitions(app PRIVATE
   LODEPNG_NO_COMPILE_ENCODER
@@ -54,7 +62,7 @@ target_compile_definitions(app PRIVATE
   LODEPNG_NO_COMPILE_CRC
 )
 
-# Limits Lua's C recursion to fit the stack in lua_anim.c
+# Limits Lua's C recursion to fit the stack in script.c
 zephyr_compile_definitions(LUAI_MAXCCALLS=32)
 
 # Lets update_approval.c intercept boot_set_next()

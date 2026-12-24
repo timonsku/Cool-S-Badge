@@ -1,7 +1,35 @@
 // Media file checks and storage size calculation
 
-// has to match LUA_SCRIPT_MAX_SIZE in lua_anim.h
-export const SCRIPT_MAX_SIZE = 12 * 1024;
+// rev1 has less memory for scripts
+let smallBoard = false;
+export function setScriptBoard(soc) {
+  smallBoard = soc === 'nrf52840';
+}
+
+// limit has to match SCRIPT_MAX_SIZE in lua_anim.c or py_anim.c, a function if it depends on the board
+function scriptFormat(label, extension, limit) {
+  const maxSize = () => (typeof limit === 'function' ? limit() : limit);
+  return {
+    label,
+    noun: 'script',
+    mime: 'text/plain',
+    extension,
+    script: true,
+    get maxSize() {
+      return maxSize();
+    },
+    // the badge refuses bytecode
+    inspect(data) {
+      if (!data.length || data.length > maxSize() || data[0] === 0x1b || data.includes(0)) return null;
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+        return { text, lines: text.split(/\r?\n/).length };
+      } catch {
+        return null;
+      }
+    },
+  };
+}
 
 export const FORMATS = {
   gif: {
@@ -29,24 +57,13 @@ export const FORMATS = {
       return { width: view.getUint32(16), height: view.getUint32(20) };
     },
   },
-  lua: {
-    label: 'Lua',
-    noun: 'script',
-    mime: 'text/plain',
-    extension: /\.lua$/i,
-    script: true,
-    // the badge refuses bytecode
-    inspect(data) {
-      if (!data.length || data.length > SCRIPT_MAX_SIZE || data[0] === 0x1b || data.includes(0)) return null;
-      try {
-        const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
-        return { text, lines: text.split(/\r?\n/).length };
-      } catch {
-        return null;
-      }
-    },
-  },
+  lua: scriptFormat('Lua', /\.lua$/i, 12 * 1024),
+  // rev2 and rev1's large firmware
+  py: scriptFormat('Python', /\.py$/i, () => (smallBoard ? 16 : 96) * 1024),
 };
+
+// default files in the root, up to v0.9
+export const DEFAULTS = ['default.gif', 'default.png', 'default.lua'];
 
 // the firmware limits the whole path to 64 bytes
 const MAX_NAME = 32;

@@ -20,7 +20,7 @@ function onNotification({ target }) {
 }
 
 function status() {
-  if (receiving === true) return 'Showing what the badge prints: its log and the output of Lua scripts.';
+  if (receiving === true) return 'Showing what the badge prints: its log and the output of scripts.';
   if (receiving === false) {
     return 'The firmware on this badge has no console. Update it to see its output here. ' +
       'If you just did, disconnect and connect again.';

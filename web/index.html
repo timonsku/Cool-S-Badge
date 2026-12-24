@@ -107,6 +107,7 @@
           <button id="tab-gif" type="button" role="tab" aria-selected="true" aria-controls="panel-folder" data-dir="gif">GIF</button>
           <button id="tab-png" type="button" role="tab" aria-selected="false" aria-controls="panel-folder" data-dir="png" tabindex="-1">PNG</button>
           <button id="tab-lua" type="button" role="tab" aria-selected="false" aria-controls="panel-folder" data-dir="lua" tabindex="-1">Lua</button>
+          <button id="tab-py" type="button" role="tab" aria-selected="false" aria-controls="panel-folder" data-dir="py" tabindex="-1">Python</button>
           <button id="tab-all" type="button" role="tab" aria-selected="false" aria-controls="panel-all" data-dir="all" tabindex="-1">All</button>
         </div>
         <label id="preview-switch" class="switch">
@@ -128,6 +129,14 @@
           Lua scripts draw LED animations on the badge. Define <code>frame(t)</code> and set LEDs with
           <code>led.set(i, hsv(i / led.count + t))</code>; the badge shows each frame.
           See the <a href="https://github.com/timonsku/Cool-S-Badge/blob/main/docs/LUA.md" target="_blank" rel="noopener noreferrer">script reference</a>
+          and the <a href="https://github.com/timonsku/Cool-S-Badge/tree/main/web/examples" target="_blank" rel="noopener noreferrer">examples</a>.
+          A script that fails shows every other LED red.
+        </div>
+
+        <div id="py-help" class="banner info" hidden>
+          Python scripts draw LED animations on rev2 badges and rev1 badges with the large firmware. On rev2 they can use I2C devices. Define <code>def frame(t):</code> and set LEDs with
+          <code>led[i] = hsv(i / led.count + t)</code>; the badge shows each frame.
+          See the <a href="https://github.com/timonsku/Cool-S-Badge/blob/main/docs/PYTHON.md" target="_blank" rel="noopener noreferrer">script reference</a>
           and the <a href="https://github.com/timonsku/Cool-S-Badge/tree/main/web/examples" target="_blank" rel="noopener noreferrer">examples</a>.
           A script that fails shows every other LED red.
         </div>
@@ -251,12 +260,13 @@
     <section id="panel-code" class="board" role="tabpanel" aria-labelledby="tab-code" hidden>
       <div class="code-toolbar">
         <select id="code-open" aria-label="Open a script"></select>
-        <input id="code-file" type="file" accept=".lua,text/plain" hidden>
+        <input id="code-file" type="file" accept=".lua,.py,text/plain" hidden>
         <label class="field">Name
           <input id="code-name" type="text" maxlength="28" spellcheck="false" autocomplete="off">
         </label>
+        <span id="code-language" class="hint"></span>
         <span id="code-size" class="hint"></span>
-        <a class="hint" href="https://github.com/timonsku/Cool-S-Badge/blob/main/docs/LUA.md" target="_blank" rel="noopener noreferrer">Script reference</a>
+        <a id="code-reference" class="hint" href="https://github.com/timonsku/Cool-S-Badge/blob/main/docs/LUA.md" target="_blank" rel="noopener noreferrer">Script reference</a>
       </div>
 
       <div class="editor">
@@ -345,7 +355,7 @@
       <div id="settings-motion" hidden>
         <h2>Motion</h2>
         <p class="hint">
-          How the accelerometer tells taps, turns, jolts and falls, the events Lua scripts get in motion().
+          How the accelerometer tells taps, turns, jolts and falls, the events scripts get in motion().
           The badge changes right away and saves them a few seconds after you stop.
         </p>
         <div id="settings-accel" class="accel-settings"></div>

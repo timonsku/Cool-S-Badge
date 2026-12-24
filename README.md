@@ -9,7 +9,7 @@ If you want to flash via other means like serial or SWD you can grab the latest 
 
 Web UI
 ----------------
-https://timonsku.github.io/Cool-S-Badge/ manages GIF, PNG and Lua files on the badge and updates the firmware over Bluetooth.
+https://timonsku.github.io/Cool-S-Badge/ manages GIF, PNG, Lua and Python files on the badge and updates the firmware over Bluetooth.
 Needs Chrome or Edge (Windows, macOS, Android, ChromeOS) or Bluefy on iOS (https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055).
 Close the iPixel app first if you are still using that, the badge takes one connection at a time. The iPixel app should still work and supports for uploading images, gifs and drawing but the web app is at this point definitely recommended over the iPixel app.
 
@@ -23,14 +23,14 @@ The Draw tab paints pictures and animations on a model of the badge. One frame u
 
 With "Live preview on badge", the badge shows the frame being drawn, and Play sends the animation to the badge, which plays it from RAM (up to 16 KB, about 300 frames) without saving anything. Only "Upload" writes to flash.
 
-The Code tab is an editor for LED animation scripts in Lua, see "Lua scripts" below. Open an example, a script from the badge or a file, then "Upload and run" (Ctrl+S) shows it on the badge. If there are any errors after e they will be shown at the bottom of the editor. The Media tab's Lua folder lists the scripts on the badge, click "Edit" to open one in the editor.
+The Code tab is an editor for LED animation scripts in Lua, and on rev2 and the large rev1 firmware in Python, see "Lua scripts" and "Python scripts" below. Open an example, a script from the badge or a file, then "Upload and run" (Ctrl+S) shows it on the badge. If there are any errors after e they will be shown at the bottom of the editor. The Media tab's Lua and Python folders list the scripts on the badge, click "Edit" to open one in the editor.
 
 The Console tab shows the Zephyr log.
 
 The Recovery tab shows the badge's log over a USB cable and reinstalls the firmware through USB recovery, with a guide on how to enter it. It needs Web Serial support in your browser. These days that even works in Firefox.
 No real option on mobile though.
 
-"Download backup" saves every file on the badge as a .zip laid out as on its storage: `settings.cbor` (`settings.json` up to v0.7, which newer firmware ignores), `default.gif`, `default.png`, `default.lua`, `gif/`, `png/`, `lua/` and anything else there is (hidden temporary files are left out). "Restore backup" writes such a .zip back, for example after the storage was erased. Files on the badge with other names are kept but you might want to delete old unused files to save storage.
+"Download backup" saves every file on the badge as a .zip laid out as on its storage: `settings.cbor` (`settings.json` up to v0.7, which newer firmware ignores), `default.gif`, `default.png`, `default.lua`, `gif/`, `png/`, `lua/`, `py/` and anything else there is (hidden temporary files are left out). "Restore backup" writes such a .zip back, for example after the storage was erased. Files on the badge with other names are kept but you might want to delete old unused files to save storage.
 
 A zip of the unpacked backup folder created on your computer also restores, there is nothing special about the zip archive. Restart the badge afterwards to load restored settings. Firmware older than v0.7 can only back up and restore the files named above in the root and in the `gif` and `png` folders.
 
@@ -52,6 +52,18 @@ end
 
 The script reference is in [docs/LUA.md](docs/LUA.md), example scripts are in [web/examples](web/examples).
 A script that fails shows every other LED red, the reason is logged on the USB console.
+
+Python scripts
+----------------
+Rev2 badges and rev1 badges with the large firmware, from firmware newer than v0.12, also run LED animations written in Python (MicroPython), kept in the `py` folder. Scripts are `.py` text files of up to 96 KB on rev2 and 16 KB on rev1. On rev2 they can use I2C devices on the STEMMA QT connector. A minimal script:
+
+```python
+def frame(t):                  # called 50 times a second, t is in seconds
+    for i in range(led.count):
+        led[i] = hsv(i / led.count - t * 0.2)
+```
+
+The script reference is in [docs/PYTHON.md](docs/PYTHON.md).
 
 
 OTA Firmware Update
@@ -103,11 +115,11 @@ Buttons
 ----------------
 Applies to firmware v0.10 and newer.
 
-Bottom right / bottom left: next / previous file. The badge steps through all pictures in the png folder, then the GIFs in the gif folder, then the Lua scripts in the lua folder, and round again.
+Bottom right / bottom left: next / previous file. The badge steps through all pictures in the png folder, then the GIFs in the gif folder, then the Lua scripts in the lua folder, then the Python scripts in the py folder (rev2 and large rev1 firmware), and round again.
 
 Hold bottom right / bottom left: brighter / darker, slowly, until you let go (firmware v0.11 and newer). It stops just short of dark, and the new brightness is kept like one set in the web UI.
 
-Top right / top left: buttons for the Lua script that is running, see `input()` in [docs/LUA.md](docs/LUA.md). Scripts that don't use them ignore them.
+Top right / top left: buttons for the script that is running, see `input()` in [docs/LUA.md](docs/LUA.md) and [docs/PYTHON.md](docs/PYTHON.md). Scripts that don't use them ignore them.
 
 The badge starts with its one default file: the file `settings.cbor` names (`default_file`, a path such as `png/cat.png`). Without one, or when that file is gone, it starts with the first file it has, in the order above. Files in the root, like default.png from older firmware, are not shown any more. Renaming or deleting the file through the web UI keeps the setting pointing at it or clears it.
 
@@ -166,13 +178,13 @@ MCUboot comes from the `mcuboot` submodule, a fork of Nordic's sdk-mcuboot. Its 
 
 Each badge is a board of its own in `cool-s-firmware/boards/` (`cool_s` and `cool_s_rev2`) with all its hardware in the board's devicetree, so builds need no overlay files. A build set up with the older `DTC_OVERLAY_FILE=boards/cool-s.overlay` and `EXTRA_DTC_OVERLAY_FILE=app.overlay` needs those removed, the files are gone.
 The console, shell and mcumgr share one USB serial port (older firmware showed two, one of them unused). On rev2, the logs of MCUboot and the firmware also go to the debug UART on J2 (TX P0.01, 115200 baud).
-rev2-only hardware is behind Kconfig options that are on when the board's devicetree has the part: `CONFIG_BADGE_FUEL_GAUGE` and `CONFIG_BADGE_ACCEL` (see `cool-s-firmware/Kconfig`).
+rev2-only hardware is behind Kconfig options that are on when the board's devicetree has the part: `CONFIG_BADGE_FUEL_GAUGE` and `CONFIG_BADGE_ACCEL` (see `cool-s-firmware/Kconfig`). Python scripts are behind `CONFIG_BADGE_PYTHON`, on for rev2 and the large rev1 firmware, as the two-slot rev1 firmware has no room for them.
 
 rev1 keeps the Partition Manager and `pm_static.yml`, the layout badges in the field have. rev2 has its layout in its devicetree, `boards/cool_s_rev2/cool_s_rev2_nrf54lm20a_cpuapp.dts`, and so has the large rev1 firmware, `boards/cool_s/cool_s_nrf52840_loader.dts`.
 The large rev1 build leaves MCUboot out of `west flash` and has no `merged.hex`, because badges have to keep the MCUboot they shipped with. It stops with an error if the bytes at 0x78ff0 would make that MCUboot start an update.
 The two need their own builds, and the web UI reads which badge is connected and only installs its own firmware.
 
-To build the firmware, fetch the Lua module first: `git submodule update --init --recursive`
+To build the firmware, fetch the Lua module first with `git submodule update --init --recursive cool-s-firmware/modules/lua_zephyr`, and for rev2 and the large rev1 firmware MicroPython with `git submodule update --init --depth 1 cool-s-firmware/modules/micropython`. MicroPython's own submodules are not needed.
 
 GitHub Actions builds the firmware for both badges for every commit. Each run's artifacts hold `merged.hex` (SWD) and `dfu_application.zip` (Bluetooth/web UI update), `cool-s-firmware-*` for rev1, `cool-s-rev1-large-firmware-*` for the large rev1 firmware (with `loader.bin` instead of `merged.hex`) and `cool-s-rev2-firmware-*` for rev2.
 To release, bump `VERSION_MAJOR`/`VERSION_MINOR` in `cool-s-firmware/VERSION`, then publish a GitHub release tagged with that version, e.g. `v0.7`. The build attaches `cool-s-firmware-v0.7-dfu.zip` and `-merged.hex` (rev1), `-rev1-large.zip` and `-rev1-loader.bin` (large rev1 firmware), `-rev2.zip` and `-rev2-merged.hex` (rev2) to it and the web UI then offers each badge its own. A tag that does not match the version fails the build.

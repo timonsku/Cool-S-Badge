@@ -12,7 +12,7 @@
 int accel_read(float g[3]);
 
 /*
- * Events, passed to lua_anim_motion() with a detail, an accel_axis for taps and
+ * Events, passed to script_motion() with a detail, an accel_axis for taps and
  * an accel_side for ACCEL_ORIENTATION
  */
 enum accel_event {

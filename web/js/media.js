@@ -1,6 +1,6 @@
 import { app } from './app.js';
 import { $, el, notify, confirmDialog, setupTabs, touchScreen } from './dom.js';
-import { FORMATS, blocksFor, deviceName, uniqueName, formatBytes } from './formats.js';
+import { DEFAULTS, FORMATS, setScriptBoard, blocksFor, deviceName, uniqueName, formatBytes } from './formats.js';
 import { createZip, readZip } from './zip.js';
 import { editScript } from './code.js';
 import { editImage } from './draw.js';
@@ -14,8 +14,6 @@ import { encodePng, encodeGif } from './image-encode.js';
 const RESERVED_BLOCKS = 2;
 // protects against tiny files that declare a huge canvas
 const MAX_PREVIEW_SIDE = 2048;
-// default files in the root, up to v0.9
-const DEFAULTS = Object.keys(FORMATS).map((folder) => `default.${folder}`);
 // settings.json was used up to v0.7
 const SETTINGS = ['settings.cbor', 'settings.json'];
 
@@ -56,6 +54,7 @@ export function resetMedia() {
 }
 
 export async function refreshMedia() {
+  setScriptBoard(app.soc);
   const info = await app.badge.storage();
   const found = noFiles();
   let set = null;
@@ -92,7 +91,7 @@ export function defaultFor(folder) {
 export function defaultKind(path) {
   if (!defaults) return null;
   const folder = Object.keys(FORMATS).find((name) => FORMATS[name].extension.test(path));
-  if (!folder || utf8.encode(path).length > defaults.max) return null;
+  if (!folder || !files[folder] || utf8.encode(path).length > defaults.max) return null;
   // v0.10+ only shows files directly in the media folders
   if (defaults.single && !new RegExp(`^${folder}/[^/]+$`).test(path)) return null;
   return folder;
@@ -173,7 +172,7 @@ function renderFiles() {
     });
     remove.addEventListener('click', () => deleteFile(folder, file.name));
     const open = el('button', { type: 'button', 'aria-label': `Edit ${file.name}`, textContent: 'Edit' });
-    open.addEventListener('click', () => (FORMATS[folder].script ? editScript(file.name) : editImage(folder, file.name)));
+    open.addEventListener('click', () => (FORMATS[folder].script ? editScript(folder, file.name) : editImage(folder, file.name)));
     const show = el('button', { type: 'button', 'aria-label': `Show ${file.name} on the badge`, textContent: 'Show' });
     show.addEventListener('click', () => showFile(folder, file.name));
 
@@ -218,10 +217,11 @@ function render() {
     ? `Tap to choose ${FORMATS[dir].label} files`
     : `Drop ${FORMATS[dir].label} files here, or click to choose`;
   $('#lua-help').hidden = dir !== 'lua';
+  $('#py-help').hidden = dir !== 'py';
   $('#preview-switch').hidden = allShown;
   const { label, noun } = FORMATS[dir];
   const fromRoot = defaultFor(dir) === `default.${dir}`;
-  $('#folder-default').hidden = !defaults;
+  $('#folder-default').hidden = !defaults || files[dir] === null;
   if (defaults?.single) {
     $('#folder-default').textContent = (defaults.file
       ? `The badge starts with /${defaults.file}. `
@@ -256,7 +256,7 @@ function update() {
 
   let emptyText = 'Not connected.';
   if (usable && files[dir] === null) {
-    emptyText = `The firmware on this badge cannot run ${FORMATS[dir].label} ${FORMATS[dir].noun}s. Update it first.`;
+    emptyText = `${whyUnsupported(dir)}.`;
   } else if (usable) emptyText = `No ${FORMATS[dir].label} files on the badge yet.`;
   else if (app.ready && storage === null) emptyText = 'Media management is unavailable.';
   else if (app.ready) emptyText = 'The storage could not be read. Press Refresh to retry.';
@@ -323,11 +323,18 @@ export function filesOn(folder) {
   return files[folder];
 }
 
+// Why a folder is not supported.
+export function whyUnsupported(folder) {
+  const { label, noun } = FORMATS[folder];
+  if (folder === 'py' && app.target === 'nrf52840') return `${label} ${noun}s need a rev2 badge or the large firmware`;
+  return `The firmware on this badge cannot run ${label} ${noun}s, update it first`;
+}
+
 // replace: overwrite without asking
 // show: display the last uploaded file
 export function uploadFiles(selected, { folder = dir, progress = showProgress, replace = false, show = true } = {}) {
   if (!selected.length) return Promise.resolve(0);
-  const { label, noun, extension, inspect } = FORMATS[folder];
+  const { label, noun, extension, script, maxSize, inspect } = FORMATS[folder];
   let uploaded = 0;
   let last = null;
 
@@ -348,7 +355,7 @@ export function uploadFiles(selected, { folder = dir, progress = showProgress, r
       const data = new Uint8Array(await file.arrayBuffer());
       const size = inspect(data);
       if (!size) {
-        const hint = folder === 'lua' ? ' Scripts have to be Lua source text of at most 12 KB.' : '';
+        const hint = script ? ` Scripts have to be ${label} source text of at most ${formatBytes(maxSize)}.` : '';
         notify(`${file.name} does not contain a valid ${label} ${noun}.${hint}`, 'error');
         continue;
       }
@@ -435,8 +442,8 @@ async function showOnBadge(folder, name, data, { afterUpload = false } = {}) {
     return false;
   };
   try {
-    if (folder === 'lua') {
-      if (await app.badge.runScript(name)) return true;
+    if (FORMATS[folder].script) {
+      if (await app.badge.runScript(folder, name)) return true;
       if (!afterUpload) notify('The firmware on this badge cannot start scripts from here. Update it to show them.');
       return false;
     }
@@ -656,12 +663,12 @@ async function readBackup(file, complete) {
 
     if (parts.length === 1 && DEFAULTS.includes(path.toLowerCase())) {
       path = path.toLowerCase();
-      const format = FORMATS[path.slice(-3)];
+      const format = FORMATS[path.split('.').pop()];
       if (!format.inspect(entry.data)) reason = `not a valid ${format.noun}`;
     } else if (parts.length === 2 && Object.hasOwn(FORMATS, parts[0].toLowerCase())) {
       folder = parts[0].toLowerCase();
       if (files[folder] === null) {
-        reason = 'needs newer firmware';
+        reason = 'not supported by this badge or its firmware';
       } else if (!FORMATS[folder].extension.test(parts[1]) || !FORMATS[folder].inspect(entry.data)) {
         reason = `not a ${FORMATS[folder].label}`;
       } else {

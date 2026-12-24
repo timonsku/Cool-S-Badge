@@ -56,6 +56,7 @@ jobs:
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           git submodule update --init --depth 1 mcuboot
           git submodule update --init --recursive cool-s-firmware/modules/lua_zephyr
+          git submodule update --init --depth 1 cool-s-firmware/modules/micropython
 
       - name: Read the firmware version
         id: version

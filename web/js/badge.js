@@ -364,10 +364,10 @@ export class Badge {
     return this.smp.request(WRITE, GROUP.MEDIA, MEDIA.PREVIEW, { len: 0 });
   }
 
-  // Runs lua/<name> on the badge. False if not supported.
-  async runScript(name) {
+  // Runs the script <dir>/<name> on the badge. False if not supported.
+  async runScript(dir, name) {
     try {
-      await this.smp.request(WRITE, GROUP.MEDIA, MEDIA.RUN, { dir: 'lua', name });
+      await this.smp.request(WRITE, GROUP.MEDIA, MEDIA.RUN, { dir, name });
       return true;
     } catch (error) {
       if (error instanceof SmpError && error.group === null && error.rc === RC.NOT_SUPPORTED) return false;

@@ -51,7 +51,7 @@
 #include "update_trial.h"
 #include "media_files.h"
 #include "preview.h"
-#include "lua_anim.h"
+#include "script.h"
 #include "badge_settings.h"
 #include "battery.h"
 #include "accel.h"
@@ -144,6 +144,8 @@ enum display_state {
 	DISPLAY_GIF,
 	DISPLAY_LOADING_LUA,
 	DISPLAY_LUA,
+	DISPLAY_LOADING_PYTHON,
+	DISPLAY_PYTHON,
 };
 
 /* in the order the bottom buttons step through them */
@@ -151,16 +153,23 @@ enum media_kind {
 	MEDIA_PNG,
 	MEDIA_GIF,
 	MEDIA_LUA,
+#ifdef CONFIG_BADGE_PYTHON
+	MEDIA_PYTHON,
+#endif
 	MEDIA_KINDS,
 };
 
 static const struct {
 	const char *dir;
 	enum display_state loading;
+	const struct script_engine *engine; /* scripts only */
 } media_kinds[MEDIA_KINDS] = {
 	[MEDIA_PNG] = {"png", DISPLAY_LOADING_STATIC},
 	[MEDIA_GIF] = {"gif", DISPLAY_LOADING_GIF},
-	[MEDIA_LUA] = {"lua", DISPLAY_LOADING_LUA},
+	[MEDIA_LUA] = {"lua", DISPLAY_LOADING_LUA, &lua_engine},
+#ifdef CONFIG_BADGE_PYTHON
+	[MEDIA_PYTHON] = {"py", DISPLAY_LOADING_PYTHON, &python_engine},
+#endif
 };
 
 /* files received from the iPixel app */
@@ -204,7 +213,7 @@ LOG_MODULE_REGISTER(app);
  *
  * Bottom right / left: next / previous file, or brightness while held.
  * Both twice: show the battery.
- * Top: used by the Lua script.
+ * Top: used by the script.
  */
 enum {
 	BUTTON_TOP_RIGHT = 0,
@@ -705,21 +714,25 @@ void display_preview_end(void) {
 	atomic_or(&requests, REQUEST_PREVIEW_END);
 }
 
-/* for REQUEST_RUN_SCRIPT */
+/* for REQUEST_RUN_SCRIPT, the media_kind in the upper half and the index in the lower */
 static atomic_t script_requested;
 
-int display_run_script(const char *name) {
+int display_run_script(const char *dir, const char *name) {
 	char path[MEDIA_PATH_MAX];
-	int count = media_count("lua");
-	for (int i = 1; i <= count; i++) {
-		if (media_path("lua", i, path, sizeof(path)) == 0 &&
-		    strcmp(strrchr(path, '/') + 1, name) == 0) {
-			atomic_set(&script_requested, i);
-			atomic_or(&requests, REQUEST_RUN_SCRIPT);
-			return 0;
+	snprintf(path, sizeof(path), MEDIA_ROOT "/%s/%s", dir, name);
+	for (int kind = 0; kind < MEDIA_KINDS; kind++) {
+		if (!media_kinds[kind].engine || strcmp(media_kinds[kind].dir, dir) != 0) {
+			continue;
 		}
+		int index = media_index(dir, path);
+		if (index <= 0) {
+			return -ENOENT;
+		}
+		atomic_set(&script_requested, kind << 16 | index);
+		atomic_or(&requests, REQUEST_RUN_SCRIPT);
+		return 0;
 	}
-	return -ENOENT;
+	return -EINVAL;
 }
 
 static void play_preview(void) {
@@ -805,6 +818,11 @@ static enum media_kind current_kind(void) {
 	case DISPLAY_LOADING_LUA:
 	case DISPLAY_LUA:
 		return MEDIA_LUA;
+#ifdef CONFIG_BADGE_PYTHON
+	case DISPLAY_LOADING_PYTHON:
+	case DISPLAY_PYTHON:
+		return MEDIA_PYTHON;
+#endif
 	default:
 		return MEDIA_PNG;
 	}
@@ -849,11 +867,11 @@ static void show_start(void) {
 	clear_display();
 }
 
-static int run_script(const char *path) {
+static int run_script(const struct script_engine *engine, const char *path) {
 	if (!file_exists(path)) {
 		return -ENOENT;
 	}
-	return lua_anim_start(path);
+	return script_start(engine, path);
 }
 
 static int show_static(const char *path) {
@@ -894,10 +912,11 @@ void display_state_process() {
 		k_mutex_unlock(&gif_lock);
 		break;
 	case DISPLAY_LOADING_LUA:
-		display_state = DISPLAY_LUA;
+	case DISPLAY_LOADING_PYTHON:
+		display_state = display_state == DISPLAY_LOADING_LUA ? DISPLAY_LUA : DISPLAY_PYTHON;
 		rc = media_path(media_kinds[kind].dir, selected, path, sizeof(path));
 		if (rc == 0) {
-			rc = run_script(path);
+			rc = run_script(media_kinds[kind].engine, path);
 		}
 		break;
 	default:
@@ -1124,7 +1143,7 @@ static void input_event_callback(struct input_event *evt, void *user_data)
 	}
 	LOG_INF("Button %d %s", index, evt->value ? "pressed" : "released");
 	if (!consumed && (index == BUTTON_TOP_LEFT || index == BUTTON_TOP_RIGHT)) {
-		lua_anim_input(index == BUTTON_TOP_LEFT ? LUA_BUTTON_LEFT : LUA_BUTTON_RIGHT, evt->value);
+		script_input(index == BUTTON_TOP_LEFT ? SCRIPT_BUTTON_LEFT : SCRIPT_BUTTON_RIGHT, evt->value);
 	}
 
 	if (evt->value) {
@@ -1317,7 +1336,7 @@ void check_for_recovery_mode()
 	if(recovery_timeout != 0 && k_uptime_get() > recovery_timeout) {
 		LOG_INF("Rebooting into " RECOVERY_NAME " now...");
 		recovery_timeout = 0;
-		lua_anim_stop();
+		script_stop();
 		badge_settings_flush();
 		int rc = fs_unmount(&littlefs_mnt);
 		if (rc < 0) {
@@ -1436,7 +1455,7 @@ static void stay_off_after_unplugging(void)
 static void power_off_now(void)
 {
 	LOG_INF("Shutting down now...");
-	lua_anim_stop();
+	script_stop();
 	badge_settings_flush();
 	int rc = fs_unmount(&littlefs_mnt);
 	if (rc < 0) {
@@ -1586,8 +1605,8 @@ static void handle_requests(void)
 	}
 	if (r & REQUEST_RUN_SCRIPT) {
 		// restart even if already running, the file may have changed
-		selected = atomic_get(&script_requested);
-		display_state_set(DISPLAY_LOADING_LUA);
+		atomic_val_t script = atomic_get(&script_requested);
+		show_file(script >> 16, script & 0xffff);
 	}
 	if (r & REQUEST_NEXT) {
 		step_file(1);
@@ -1702,15 +1721,15 @@ int main(void)
 				render();
 			}
 			display_state_process();
-			if(current_kind() != MEDIA_LUA) {
-				lua_anim_stop();
+			if(!media_kinds[current_kind()].engine) {
+				script_stop();
 			}
 			if(display_state == DISPLAY_GIF) {
 				playback_animation(&current_animation);
 				// until the next frame, but short enough to stay responsive
 				k_sleep(K_MSEC(CLAMP(gif_next_frame_at - k_uptime_get(), 1, 20)));
-			}else if(display_state == DISPLAY_LUA) {
-				if(lua_anim_frame(pixels_raw, STRIP_NUM_PIXELS)) {
+			}else if(display_state == DISPLAY_LUA || display_state == DISPLAY_PYTHON) {
+				if(script_frame(pixels_raw, STRIP_NUM_PIXELS)) {
 					render();
 				}
 				k_sleep(K_MSEC(5));

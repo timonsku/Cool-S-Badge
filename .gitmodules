@@ -4,3 +4,6 @@
 [submodule "mcuboot"]
 	path = mcuboot
 	url = git@github.com:timonsku/sdk-mcuboot.git
+[submodule "cool-s-firmware/modules/micropython"]
+	path = cool-s-firmware/modules/micropython
+	url = https://github.com/micropython/micropython

@@ -2,7 +2,7 @@
  * SMP command group for the media folders, settings and battery, on top of the
  * stock file system group.
  *
- * Group 64, "dir" is always "gif", "png" or "lua":
+ * Group 64, "dir" is always "gif", "png", "lua" or "py" (rev2 only):
  *
  *  id op     request              response
  *   0 read   {}                   {block, blocks, free}        (free is in blocks)
@@ -14,7 +14,7 @@
  *   5 write  {len: 0}             {}  end the preview, its frame stays up
  *   6 read   {path, skip}         {entries: [name, is_dir, size, ...], next?}
  *   7 write  {path, size}         {}  move the finished upload to path, making its folders
- *   8 write  {dir: "lua", name}   {}  run that script now, as if picked with the buttons
+ *   8 write  {dir, name}          {}  run that script now, as if picked with the buttons
  *   9 read   {}                   {running, path, error}  the last script started, error ""
  *                                     unless it failed
  *  10 write  {}                   {}  restart and erase all storage, settings included
@@ -54,17 +54,27 @@
 
 #include "media_files.h"
 #include "preview.h"
-#include "lua_anim.h"
+#include "script.h"
 #include "badge_settings.h"
 #include "battery.h"
 
 #define MEDIA_GROUP_ID	MGMT_GROUP_ID_PERUSER
 #define MOUNT_POINT	"/lfs1"
 #define UPLOAD_PATH	MOUNT_POINT "/.upload"
-#define DIR_PATH_LEN	(sizeof(MOUNT_POINT "/gif") - 1)
 #define LIST_PAGE	6
 
+static const char *const media_dirs[] = {
+	"gif",
+	"png",
+	"lua",
+#ifdef CONFIG_BADGE_PYTHON
+	"py",
+#endif
+};
+
 struct media_req {
+	const char *dir; /* one of media_dirs */
+	const char *name; /* in path */
 	char path[CONFIG_MCUMGR_GRP_FS_PATH_LEN + 1];
 	uint32_t skip;
 	uint32_t size;
@@ -107,29 +117,36 @@ static int decode_req(struct smp_streamer *ctxt, struct media_req *req, bool wit
 	req->skip = 0;
 	req->size = UINT32_MAX;
 
-	if (zcbor_map_decode_bulk(ctxt->reader->zs, fields, ARRAY_SIZE(fields), &decoded) ||
-	    dir.len != 3 ||
-	    (memcmp(dir.value, "gif", 3) && memcmp(dir.value, "png", 3) && memcmp(dir.value, "lua", 3))) {
+	if (zcbor_map_decode_bulk(ctxt->reader->zs, fields, ARRAY_SIZE(fields), &decoded)) {
 		return MGMT_ERR_EINVAL;
 	}
 
-	memcpy(req->path, MOUNT_POINT "/", sizeof(MOUNT_POINT "/") - 1);
-	memcpy(&req->path[DIR_PATH_LEN - 3], dir.value, 3);
-	req->path[DIR_PATH_LEN] = '\0';
+	req->dir = NULL;
+	for (size_t i = 0; i < ARRAY_SIZE(media_dirs); i++) {
+		if (dir.len == strlen(media_dirs[i]) && !memcmp(dir.value, media_dirs[i], dir.len)) {
+			req->dir = media_dirs[i];
+		}
+	}
+	if (!req->dir) {
+		return MGMT_ERR_EINVAL;
+	}
+
+	size_t dir_len = snprintk(req->path, sizeof(req->path), MOUNT_POINT "/%s", req->dir);
 
 	if (!with_name) {
 		return MGMT_ERR_EOK;
 	}
 
-	if (name.len == 0 || name.len > sizeof(req->path) - DIR_PATH_LEN - 2 ||
+	if (name.len == 0 || name.len > sizeof(req->path) - dir_len - 2 ||
 	    name.value[0] == '.' || memchr(name.value, '/', name.len) ||
 	    memchr(name.value, '\0', name.len)) {
 		return MGMT_ERR_EINVAL;
 	}
 
-	req->path[DIR_PATH_LEN] = '/';
-	memcpy(&req->path[DIR_PATH_LEN + 1], name.value, name.len);
-	req->path[DIR_PATH_LEN + 1 + name.len] = '\0';
+	req->path[dir_len] = '/';
+	memcpy(&req->path[dir_len + 1], name.value, name.len);
+	req->path[dir_len + 1 + name.len] = '\0';
+	req->name = &req->path[dir_len + 1];
 
 	return MGMT_ERR_EOK;
 }
@@ -504,10 +521,8 @@ static int media_run(struct smp_streamer *ctxt)
 	if (rc) {
 		return rc;
 	}
-	if (memcmp(&req.path[DIR_PATH_LEN - 3], "lua", 3)) {
-		return MGMT_ERR_EINVAL;
-	}
-	return to_mgmt_err(display_run_script(&req.path[DIR_PATH_LEN + 1]));
+	rc = display_run_script(req.dir, req.name);
+	return rc == -EINVAL ? MGMT_ERR_EINVAL : to_mgmt_err(rc);
 }
 
 static int media_script_status(struct smp_streamer *ctxt)
@@ -515,7 +530,7 @@ static int media_script_status(struct smp_streamer *ctxt)
 	zcbor_state_t *zse = ctxt->writer->zs;
 	char path[64];
 	char error[160];
-	bool running = lua_anim_status(path, sizeof(path), error, sizeof(error));
+	bool running = script_status(path, sizeof(path), error, sizeof(error));
 	bool ok;
 
 	ok = zcbor_tstr_put_lit(zse, "running") && zcbor_bool_put(zse, running) &&

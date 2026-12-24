@@ -21,7 +21,7 @@
 
 #include <lis2dw12_reg.h>
 
-#include "lua_anim.h"
+#include "script.h"
 
 LOG_MODULE_REGISTER(accel, LOG_LEVEL_INF);
 
@@ -202,30 +202,30 @@ static void read_events(struct k_work *work)
 	bool twice = src.status_dup.double_tap || src.tap_src.double_tap;
 
 	if (single) {
-		lua_anim_motion(ACCEL_TAP, tap_axis(&src.tap_src));
+		script_motion(ACCEL_TAP, tap_axis(&src.tap_src));
 		twice |= second_tap();
 	}
 	if (twice) {
 		last_tap = INT64_MIN;
-		lua_anim_motion(ACCEL_DOUBLE_TAP, tap_axis(&src.tap_src));
+		script_motion(ACCEL_DOUBLE_TAP, tap_axis(&src.tap_src));
 	}
 	if (src.status_dup.ff_ia || src.wake_up_src.ff_ia) {
-		lua_anim_motion(ACCEL_FREEFALL, 0);
+		script_motion(ACCEL_FREEFALL, 0);
 	}
 	if (src.wake_up_src.wu_ia && k_uptime_get() - last_jolt >= JOLT_INTERVAL_MS) {
 		last_jolt = k_uptime_get();
-		lua_anim_motion(ACCEL_JOLT, 0);
+		script_motion(ACCEL_JOLT, 0);
 	}
 	bool now_moving = !(src.status_dup.sleep_state_ia || src.wake_up_src.sleep_state_ia);
 
 	if (atomic_set(&moving, now_moving) != now_moving) {
-		lua_anim_motion(now_moving ? ACCEL_MOVING : ACCEL_STILL, 0);
+		script_motion(now_moving ? ACCEL_MOVING : ACCEL_STILL, 0);
 	}
 	if (src.status_dup._6d_ia || src.sixd_src._6d_ia) {
 		int now = sixd_side(&src.sixd_src);
 
 		if (now >= 0 && atomic_set(&side, now) != now) {
-			lua_anim_motion(ACCEL_ORIENTATION, now);
+			script_motion(ACCEL_ORIENTATION, now);
 		}
 	}
 

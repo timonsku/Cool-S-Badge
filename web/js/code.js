@@ -1,46 +1,20 @@
-// The Code tab, an editor for Lua scripts
+// The Code tab, an editor for Lua and Python scripts
 
 import { app } from './app.js';
 import { $, el, notify, confirmDialog } from './dom.js';
-import { FORMATS, SCRIPT_MAX_SIZE, deviceName, formatBytes } from './formats.js';
-import { uploadFiles, filesOn, canUpload } from './media.js';
+import { FORMATS, deviceName, formatBytes } from './formats.js';
+import { LANGUAGES } from './languages.js';
+import { uploadFiles, filesOn, canUpload, whyUnsupported } from './media.js';
 
 const STORAGE_KEY = 'cool-s-script';
-const INDENT = '  ';
 // time for a script to fail before checking its status
 const SETTLE_MS = 1500;
 const POLL_MS = 3000;
 
-// files in web/examples
-const EXAMPLES = [
-  ['rainbow.lua', 'Rainbow along the chain'],
-  ['buttons.lua', 'Buttons Hello World'],
-  ['double_click.lua', 'Double click a button to change colour'],
-  ['pride.lua', 'Pride flags in a figure 8'],
-  ['rainbow_scroll.lua', 'Rainbow scrolling down the S'],
-  ['breathe.lua', 'Breathing colour'],
-  ['comet.lua', 'Comet with a tail'],
-  ['sparkle.lua', 'Sparkles'],
-  ['scan.lua', 'Bar sweeping up and down'],
-  ['fire.lua', 'Fire'],
-  ['snake.lua', 'Snake, top buttons set its speed'],
-  ['tilt_rainbow.lua', 'Rainbow that rolls as you tilt', { accel: true }],
-  ['taps.lua', 'Taps, turns, jolts and falls', { accel: true }],
-  ['sound.lua', 'Sound meter, felt through the accelerometer', { accel: true }],
-];
-// accelerometer examples are only shown for rev2
 const hasAccel = () => app.ready && app.soc === 'nrf54lm20a';
 
-const STARTER = `-- Called 50 times a second, t is the time in seconds.
--- See the script reference for everything a script can use.
-
-function frame(t)
-  for i = 1, led.count do
-    led.set(i, hsv(i / led.count - t * 0.2))
-  end
-end
-`;
-
+// key of LANGUAGES, also the script's folder and extension
+let language = 'lua';
 let name = 'script';
 // last loaded or uploaded text, to detect unsaved changes
 let savedText = '';
@@ -51,46 +25,42 @@ let uploading = false;
 
 // ---- syntax colouring ----
 
-const KEYWORDS = new Set(('and break do else elseif end false for function goto if in local nil not or repeat ' +
-  'return then true until while').split(' '));
-const BUILTINS = new Set(('led rgb hsv mix dim split sleep now millis wave tri clamp lerp frame fps math table ' +
-  'print pairs ipairs tostring tonumber type select error assert pcall next rawget rawset setmetatable ' +
-  'getmetatable collectgarbage BLACK WHITE RED GREEN BLUE YELLOW CYAN MAGENTA ORANGE PURPLE PINK').split(' '));
-
-const TOKEN = new RegExp([
-  /(--\[(=*)\[[\s\S]*?(?:\]\2\]|$))/.source, // long comment
-  /(--[^\n]*)/.source, // comment
-  /(\[(=*)\[[\s\S]*?(?:\]\5\]|$))/.source, // long string
-  /("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?)/.source, // string
-  /(0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)/.source, // number
-  /([A-Za-z_]\w*)/.source, // name
-].join('|'), 'g');
-
 const escapeHtml = (text) => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
+// The HTML of each line.
 function highlight(text) {
+  const { token: pattern, keywords, builtins } = LANGUAGES[language];
   let html = '';
   let last = 0;
-  for (const match of text.matchAll(TOKEN)) {
+  for (const match of text.matchAll(pattern)) {
     html += escapeHtml(text.slice(last, match.index));
     last = match.index + match[0].length;
-    const [token, longComment, , comment, longString, , string, number, word] = match;
+    const [token] = match;
+    const { comment, string, number, word } = match.groups;
     let kind = null;
-    if (longComment || comment) kind = 'comment';
-    else if (longString || string) kind = 'string';
+    if (comment) kind = 'comment';
+    else if (string) kind = 'string';
     else if (number) kind = 'number';
-    else if (KEYWORDS.has(word)) kind = 'keyword';
-    else if (BUILTINS.has(word)) kind = 'builtin';
-    html += kind ? `<span class="tok-${kind}">${escapeHtml(token)}</span>` : escapeHtml(token);
+    else if (keywords.has(word)) kind = 'keyword';
+    else if (builtins.has(word)) kind = 'builtin';
+    // long strings and comments need a span per line
+    html += kind
+      ? token.split('\n').map((line) => `<span class="tok-${kind}">${escapeHtml(line)}</span>`).join('\n')
+      : escapeHtml(token);
   }
-  // a final newline needs something after it to take up a line
-  return `${html}${escapeHtml(text.slice(last))}\n`;
+  return (html + escapeHtml(text.slice(last))).split('\n');
 }
 
 // ---- editor ----
 
 const area = () => $('#code-text');
 const text = () => area().value;
+
+// lines drawn above and below the ones in view
+const LINE_MARGIN = 20;
+let lines = [];
+// the range of lines drawn
+let drawn = null;
 
 // Parses the line number from errors like "fire.lua:12: ...".
 function errorLine() {
@@ -99,33 +69,40 @@ function errorLine() {
 }
 
 function render() {
-  const value = text();
-  $('#code-highlight').innerHTML = highlight(value);
-  const lines = value.split('\n').length;
-  const bad = errorLine();
-  const gutter = $('#code-gutter');
-  if (gutter.childElementCount !== lines || gutter.dataset.bad !== String(bad)) {
-    gutter.replaceChildren(...Array.from({ length: lines }, (_, i) =>
-      el('span', { className: i + 1 === bad ? 'bad' : '' }, String(i + 1))));
-    gutter.dataset.bad = String(bad);
-  }
-  syncScroll();
+  lines = highlight(text());
+  drawn = null;
+  $('#code-gutter').style.minWidth = `calc(${String(lines.length).length}ch + 20px)`;
+  drawLines();
   update();
 }
 
-function syncScroll() {
-  $('#code-highlight').style.transform = `translate(${-area().scrollLeft}px, ${-area().scrollTop}px)`;
-  $('#code-gutter').style.transform = `translateY(${-area().scrollTop}px)`;
+// Draws only the lines in view, as scripts can have thousands.
+function drawLines() {
+  const { scrollTop, scrollLeft, clientHeight } = area();
+  const lineHeight = parseFloat(getComputedStyle(area()).lineHeight);
+  const first = Math.max(0, Math.floor(scrollTop / lineHeight) - LINE_MARGIN);
+  const last = Math.min(lines.length, Math.ceil((scrollTop + clientHeight) / lineHeight) + LINE_MARGIN);
+  if (drawn !== `${first}-${last}`) {
+    drawn = `${first}-${last}`;
+    const bad = errorLine();
+    $('#code-highlight').innerHTML = `${lines.slice(first, last).join('\n')}\n`;
+    $('#code-gutter').replaceChildren(...Array.from({ length: Math.max(0, last - first) }, (_, i) =>
+      el('span', { className: first + i + 1 === bad ? 'bad' : '' }, String(first + i + 1))));
+  }
+  const top = first * lineHeight - scrollTop;
+  $('#code-highlight').style.transform = `translate(${-scrollLeft}px, ${top}px)`;
+  $('#code-gutter').style.transform = `translateY(${top}px)`;
 }
 
 function save() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ name, text: text(), savedText }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ language, name, text: text(), savedText }));
 }
 
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (saved && typeof saved.text === 'string') {
+      if (Object.hasOwn(LANGUAGES, saved.language ?? '')) language = saved.language;
       name = typeof saved.name === 'string' ? saved.name : name;
       savedText = typeof saved.savedText === 'string' ? saved.savedText : '';
       return saved.text;
@@ -134,8 +111,8 @@ function load() {
     // start with the starter script
   }
   // the starter script does not need saving
-  savedText = STARTER;
-  return STARTER;
+  savedText = LANGUAGES[language].starter;
+  return savedText;
 }
 
 // Uses the browser's insert command, so that undo keeps working.
@@ -154,6 +131,7 @@ function onKeyDown(event) {
   const input = area();
   const value = input.value;
   const { selectionStart: start, selectionEnd: end } = input;
+  const { indent: step, opens, closes } = LANGUAGES[language];
 
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     event.preventDefault();
@@ -163,14 +141,15 @@ function onKeyDown(event) {
   if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
     event.preventDefault();
     if (start === end && !event.shiftKey) {
-      insert(INDENT);
+      insert(step);
       return;
     }
     // select whole lines, then replace them
     const from = lineStart(value, start);
     const to = end > start && value[end - 1] === '\n' ? end - 1 : end;
     const lines = value.slice(from, to).split('\n');
-    const changed = lines.map((line) => (event.shiftKey ? line.replace(/^ {1,2}|^\t/, '') : INDENT + line));
+    const outdent = new RegExp(`^ {1,${step.length}}|^\\t`);
+    const changed = lines.map((line) => (event.shiftKey ? line.replace(outdent, '') : step + line));
     input.setSelectionRange(from, to);
     insert(changed.join('\n'));
     input.setSelectionRange(from, from + changed.join('\n').length);
@@ -180,31 +159,36 @@ function onKeyDown(event) {
     event.preventDefault();
     const current = value.slice(lineStart(value, start), start);
     let indent = current.match(/^\s*/)[0];
-    const code = current.replace(/--.*$/, '');
-    // not if the block is closed on the same line
-    const opens = /(\b(then|do|else|repeat)|\bfunction\b.*\)|[{(])\s*$/.test(code) && !/\bend\b[\s)}]*$/.test(code);
-    if (opens) indent += INDENT;
+    if (opens(current)) indent += step;
+    else if (closes(current)) indent = indent.slice(step.length);
     insert(`\n${indent}`);
     return;
   }
+  // Backspace removes a whole step, as Python has no "end" to outdent
+  if (language === 'py' && event.key === 'Backspace' && start === end && !event.ctrlKey && !event.altKey &&
+      !event.metaKey) {
+    const before = value.slice(lineStart(value, start), start);
+    if (/^ +$/.test(before)) input.setSelectionRange(start - ((before.length - 1) % step.length + 1), start);
+    return;
+  }
   // outdent when "end" is typed on an indented line
-  if (event.key === 'd' && value.slice(lineStart(value, start), start).match(/^\s+en$/) && start === end) {
+  if (language === 'lua' && event.key === 'd' && value.slice(lineStart(value, start), start).match(/^\s+en$/) && start === end) {
     const from = lineStart(value, start);
     const line = value.slice(from, start);
-    if (line.startsWith(INDENT)) {
+    if (line.startsWith(step)) {
       event.preventDefault();
       input.setSelectionRange(from, start);
-      insert(`${line.slice(INDENT.length)}d`);
+      insert(`${line.slice(step.length)}d`);
     }
   }
 }
 
 // ---- files ----
 
-const fileName = () => deviceName(`${name.trim() || 'script'}.lua`, 'lua');
+const fileName = () => deviceName(`${name.trim() || 'script'}.${language}`, language);
 const dirty = () => text() !== savedText;
 
-async function replaceText(value, newName) {
+async function replaceText(value, newName, newLanguage) {
   if (dirty() && text() !== value &&
       !(await confirmDialog('Discard your changes?', `The changes to ${fileName()} are not on the badge or downloaded.`,
         'Discard'))) {
@@ -213,7 +197,8 @@ async function replaceText(value, newName) {
   area().value = value;
   area().setSelectionRange(0, 0);
   area().scrollTop = 0;
-  name = newName.replace(/\.lua$/i, '');
+  language = newLanguage;
+  name = newName.replace(FORMATS[language].extension, '');
   $('#code-name').value = name;
   savedText = value;
   status = null;
@@ -225,75 +210,78 @@ async function replaceText(value, newName) {
 
 function fillOpenMenu() {
   const menu = $('#code-open');
-  const badgeFiles = filesOn('lua');
+  const languages = Object.keys(LANGUAGES);
   const groups = [
     el('option', { value: '', textContent: 'Open…', disabled: true, selected: true }),
-    el('option', { value: 'new', textContent: 'New script' }),
-    el('option', { value: 'file', textContent: 'File on this computer…' }),
-    el('optgroup', { label: 'Examples' },
-      ...EXAMPLES.filter(([, , needs]) => !needs?.accel || hasAccel())
-        .map(([file, label]) => el('option',{ value: `example:${file}`, textContent: label }))),
+    ...languages.map((key) => el('option', { value: `new:${key}`, textContent: `New ${FORMATS[key].label} script` })),
+    el('option', { value: 'file:', textContent: 'File on this computer…' }),
+    ...languages.map((key) => el('optgroup', { label: `${FORMATS[key].label} examples` },
+      ...LANGUAGES[key].examples.filter(([, , needs]) => !needs?.accel || hasAccel())
+        .map(([file, label]) => el('option', { value: `example:${key}/${file}`, textContent: label })))),
   ];
-  if (app.ready && badgeFiles?.length) {
+  const badgeFiles = languages.flatMap((key) => (filesOn(key) ?? []).map((file) => `${key}/${file.name}`));
+  if (app.ready && badgeFiles.length) {
     groups.push(el('optgroup', { label: 'On the badge' },
-      ...badgeFiles.map(({ name: file }) => el('option', { value: `badge:${file}`, textContent: file }))));
+      ...badgeFiles.map((path) => el('option', { value: `badge:${path}`, textContent: path.split('/')[1] }))));
   }
   menu.replaceChildren(...groups);
   menu.disabled = app.busy;
 }
 
 async function openChoice(choice) {
-  if (choice === 'new') {
-    await replaceText(STARTER, 'script');
-  } else if (choice === 'file') {
+  const [, kind, key, file] = choice.match(/^(\w+):(\w*)\/?(.*)$/);
+  if (kind === 'new') {
+    await replaceText(LANGUAGES[key].starter, 'script', key);
+  } else if (kind === 'file') {
     $('#code-file').click();
-  } else if (choice.startsWith('example:')) {
-    const file = choice.slice('example:'.length);
+  } else if (kind === 'example') {
     const response = await fetch(`examples/${file}`);
     if (!response.ok) throw new Error(`Could not load the example ${file}.`);
-    await replaceText(await response.text(), file);
-  } else if (choice.startsWith('badge:')) {
-    await editScript(choice.slice('badge:'.length));
+    await replaceText(await response.text(), file, key);
+  } else if (kind === 'badge') {
+    await editScript(key, file);
   }
 }
 
 // Opens a script from the badge.
-export async function editScript(file) {
+export async function editScript(folder, file) {
   $('#tab-code').click();
   let data = null;
   await app.run(async () => {
-    data = await app.badge.download('lua', file);
+    data = await app.badge.download(folder, file);
   });
   if (!data) return;
   const value = new TextDecoder().decode(data);
-  if (await replaceText(value, file)) ranName = file;
+  if (await replaceText(value, file, folder)) ranName = file;
 }
 
 async function uploadScript(run) {
   const data = new TextEncoder().encode(text());
-  if (!FORMATS.lua.inspect(data)) {
-    notify(`The script is empty or larger than ${formatBytes(SCRIPT_MAX_SIZE)}.`, 'error');
+  const { inspect, maxSize } = FORMATS[language];
+  if (!inspect(data)) {
+    notify(`The script is empty or larger than ${formatBytes(maxSize)}.`, 'error');
     return;
   }
+  const folder = language;
   const file = fileName();
   uploading = true;
   update();
   try {
     const uploaded = await uploadFiles([new File([data], file)],
-      { folder: 'lua', progress: showProgress, replace: true, show: false });
+      { folder, progress: showProgress, replace: true, show: false });
     if (!uploaded) return;
     savedText = text();
     save();
-    if (run) await runOnBadge(file);
+    if (run) await runOnBadge(folder, file);
   } finally {
     uploading = false;
     update();
   }
 }
 
-async function runOnBadge(file) {
+async function runOnBadge(folder, file) {
   await app.run(async () => {
-    if (!(await app.badge.runScript(file))) {
+    if (!(await app.badge.runScript(folder, file))) {
       notify('The firmware on this badge cannot start scripts from here. Update it, or pick the script with ' +
         'the buttons on the badge.');
       return;
@@ -388,17 +376,22 @@ function goToLine(number) {
 function update() {
   const size = new TextEncoder().encode(text()).length;
   const sizeLabel = $('#code-size');
-  sizeLabel.textContent = `${formatBytes(size)} of ${formatBytes(SCRIPT_MAX_SIZE)}`;
-  sizeLabel.classList.toggle('over', size > SCRIPT_MAX_SIZE);
+  const { label, maxSize } = FORMATS[language];
+  sizeLabel.textContent = `${formatBytes(size)} of ${formatBytes(maxSize)}`;
+  sizeLabel.classList.toggle('over', size > maxSize);
+  area().setAttribute('aria-label', `${label} script`);
+  $('#code-language').textContent = label;
+  $('#code-reference').href = LANGUAGES[language].reference;
+  $('#code-download').textContent = `Download .${language}`;
 
-  const supported = filesOn('lua') !== null;
+  const supported = filesOn(language) !== null;
   const blocked = uploading || !canUpload() || !supported;
   $('#code-run').disabled = blocked;
   $('#code-upload').disabled = blocked;
-  const why = !app.ready ? 'Connect a badge first' : !supported ? 'The firmware on this badge cannot run Lua scripts' : '';
+  const why = !app.ready ? 'Connect a badge first' : !supported ? whyUnsupported(language) : '';
   $('#code-run').title = why;
   $('#code-upload').title = why;
-  $('#code-filename').textContent = `Saved as /lua/${fileName()} on the badge`;
+  $('#code-filename').textContent = `Saved as /${language}/${fileName()} on the badge`;
   showStatus();
 }
 
@@ -411,7 +404,8 @@ export function setupCode() {
     render();
     save();
   });
-  input.addEventListener('scroll', syncScroll);
+  input.addEventListener('scroll', drawLines);
+  new ResizeObserver(drawLines).observe(input);
   input.addEventListener('keydown', onKeyDown);
 
   $('#code-name').addEventListener('input', ({ target }) => {
@@ -430,11 +424,13 @@ export function setupCode() {
     const [file] = target.files;
     target.value = '';
     if (!file) return;
-    if (file.size > SCRIPT_MAX_SIZE) {
-      notify(`${file.name} is larger than the badge's ${formatBytes(SCRIPT_MAX_SIZE)} limit for scripts.`, 'error');
+    const key = FORMATS.py.extension.test(file.name) ? 'py' : 'lua';
+    const { label, maxSize } = FORMATS[key];
+    if (file.size > maxSize) {
+      notify(`${file.name} is larger than the badge's ${formatBytes(maxSize)} limit for ${label} scripts.`, 'error');
       return;
     }
-    await replaceText(await file.text(), file.name);
+    if (!(await replaceText(await file.text(), file.name, key))) return;
     savedText = '';
     save();
   });
