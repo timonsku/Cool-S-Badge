@@ -85,12 +85,21 @@ def frame(t):
   examples: [
     ['rainbow.py', 'Rainbow along the chain'],
     ['buttons.py', 'Buttons Hello World'],
+    ['double_click.py', 'Double click a button to change colour'],
+    ['pride.py', 'Pride flags in a figure 8'],
+    ['rainbow_scroll.py', 'Rainbow scrolling down the S'],
+    ['breathe.py', 'Breathing colour'],
     ['comet.py', 'Comet with a tail'],
     ['sparkle.py', 'Sparkles'],
+    ['scan.py', 'Bar sweeping up and down'],
     ['fire.py', 'Fire'],
+    ['snake.py', 'Snake, top buttons set its speed'],
     ['tilt_rainbow.py', 'Rainbow that rolls as you tilt', { accel: true }],
+    ['taps.py', 'Taps, turns, jolts and falls', { accel: true }],
+    ['sound.py', 'Sound meter, felt through the accelerometer', { accel: true }],
     ['i2c_scan.py', 'Find devices on the STEMMA QT connector', { accel: true }],
   ],
 };
 
-export const LANGUAGES = { lua, py };
+// in the order of the Open menu
+export const LANGUAGES = { py, lua };

@@ -4,7 +4,6 @@
 from machine import I2C
 
 i2c = I2C('i2c21')
-BUILT_IN = {0x19: 'accelerometer', 0x6b: 'power management'}
 found = None
 
 while True:
@@ -12,11 +11,10 @@ while True:
     if addresses != found:
         found = addresses
         for address in found:
-            print(hex(address), BUILT_IN.get(address, 'on the connector'))
+            print('found a device at', hex(address))
 
-    others = [a for a in found if a not in BUILT_IN]
     led.fill(dim(BLUE, 0.1))
-    for i in range(len(others)):
+    for i in range(len(found)):
         led[i] = GREEN
     led.show()
     sleep(1000)

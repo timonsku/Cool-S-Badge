@@ -12,7 +12,7 @@ set(sources
   ${MICROPY_DIR}/extmod/modmachine.c
   ${MICROPY_DIR}/extmod/modrandom.c
   ${MICROPY_DIR}/extmod/modtime.c
-  ${MICROPY_DIR}/ports/zephyr/machine_i2c.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/machine_i2c.c
   ${MICROPY_DIR}/ports/zephyr/zephyr_device.c
   ${MICROPY_DIR}/shared/runtime/gchelper_native.c
 )

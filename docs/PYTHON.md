@@ -144,20 +144,17 @@ from machine import I2C
 
 i2c = I2C('i2c21')
 print([hex(address) for address in i2c.scan()])
-print(i2c.readfrom_mem(0x19, 0x0f, 1))   # the accelerometer's ID, b'D'
+print(i2c.readfrom_mem(0x44, 0x00, 2))   # two bytes from register 0 of the device at 0x44
 ```
 
 A device that does not answer raises `OSError`. The bus speed and pins are fixed, so the `freq`, `scl` and `sda`
 arguments are not available.
 
-Two parts of the badge are on the same bus.
+The badge's own accelerometer (`0x19`) and power management (`0x6b`) are on the same bus. Scripts can neither read nor
+write them. `scan` leaves them out and everything else raises `OSError`. Use `accel()`, `sound()` and `motion` for the
+accelerometer.
 
-| Address | Part |
-| --- | --- |
-| `0x19` | Accelerometer. Writing to it can break `accel()` and `motion()` until the badge restarts. |
-| `0x6b` | Power management. **Never write to it.** It sets the supply and battery charging voltages, and wrong values can damage the badge or its battery. |
-
-Connected devices must not use these addresses. Drivers for other devices have to be pasted into the script, as it
+Connected devices must not use these two addresses. Drivers for other devices have to be pasted into the script, as it
 cannot import other files.
 
 ## What is available
