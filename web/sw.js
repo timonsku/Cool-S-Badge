@@ -12,15 +12,18 @@ const cacheable = (request) => {
 
 // Caches the latest release and removes older ones.
 async function keepRelease(manifest) {
-  const file = manifest?.release?.file;
+  const { file, files, loaders } = manifest?.release ?? {};
   if (!file) return;
   const cache = await caches.open(CACHE);
-  const wanted = new URL(file, registration.scope).href;
+  const paths = [file, ...Object.values(files ?? {}), ...Object.values(loaders ?? {})];
+  const wanted = new Set(paths.map((path) => new URL(path, registration.scope).href));
   for (const request of await cache.keys()) {
     const path = new URL(request.url).pathname;
-    if (path.startsWith(scoped('firmware/release/')) && request.url !== wanted) await cache.delete(request);
+    if (path.startsWith(scoped('firmware/release/')) && !wanted.has(request.url)) await cache.delete(request);
   }
-  if (!(await cache.match(wanted))) await cache.add(wanted);
+  for (const url of wanted) {
+    if (!(await cache.match(url))) await cache.add(url);
+  }
 }
 
 async function refreshRelease() {

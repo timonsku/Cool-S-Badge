@@ -35,16 +35,20 @@ let loaderChosen = null;
 const PARTNERS_KEY = 'cool-s-loaders';
 
 const hexHash = (image) => (image?.hash ? toHex(image.hash) : '');
-// The package for this badge's revision. Older manifests only have file, for rev1.
-export const fileFor = (entry, target = app.target ?? 'nrf52840') =>
+// The package for a kind of firmware. Older manifests only have file, for rev1.
+export const fileFor = (entry, target) =>
   entry?.files?.[target] ?? (target === 'nrf52840' ? entry?.file : null);
 // rev1's large firmware replaces the two firmware slots with a firmware loader and one larger slot
 const LARGE = 'nrf52840-loader';
 const isSwitchToLarge = (firmware) => app.target === 'nrf52840' && firmware.target === LARGE;
-// The published large firmware, a release if there is one with it.
-const largeEntry = () => [manifest?.release, manifest?.latest].find((entry) => entry?.files?.[LARGE]);
+// The kind of firmware this badge gets from entry. Rev1 badges move to the large firmware once it is published.
+function targetFor(entry) {
+  const target = app.target ?? 'nrf52840';
+  return target === 'nrf52840' && entry?.files?.[LARGE] ? LARGE : target;
+}
+const packageFor = (entry) => fileFor(entry, targetFor(entry));
 // null if there is no package for this badge
-const forThisBadge = (entry) => (fileFor(entry) ? entry : null);
+const forThisBadge = (entry) => (packageFor(entry) ? entry : null);
 const activeImage = () => app.images.find((image) => image.active);
 // hash of the installed firmware loader
 const installedLoaderHash = () => hexHash(app.inLoader ? activeImage() : app.images.find((image) => image.slot === 1));
@@ -103,15 +107,22 @@ const formatDate = (iso) => new Date(iso).toLocaleDateString(undefined, { dateSt
 
 export function updateRemote() {
   const release = forThisBadge(manifest?.release);
+  const sameVersion = Boolean(app.ready && release && app.version === release.version);
+  // the same version with two firmware slots still has to move to the large firmware
+  const moveOnly = sameVersion && targetFor(release) !== app.target;
   // also allow reinstalling the same version
-  const current = Boolean(app.ready && release && app.version === release.version);
+  const current = sameVersion && !moveOnly;
   const newer = Boolean(app.ready && release && !current &&
-    (!app.version || compareVersions(release.version, app.version) > 0));
+    (moveOnly || !app.version || compareVersions(release.version, app.version) > 0));
+  const available = moveOnly
+    ? `Firmware v${release.version} is available with more room for future updates.`
+    : `Firmware v${release?.version} is available.`;
   $('#fw-upgrade').hidden = !release;
   if (release) {
     const running = runningText();
     let text = `The latest release is v${release.version}, released ${formatDate(release.date)}.`;
     if (current) text = `This badge runs the latest release, v${release.version}.`;
+    else if (moveOnly) text = `${available} ${running}`;
     else if (newer) text = `Firmware v${release.version} is available, released ${formatDate(release.date)}. ${running}`;
     else if (app.ready) text = `The latest release is v${release.version}. ${running}`;
     $('#fw-upgrade-text').textContent = text;
@@ -126,12 +137,9 @@ export function updateRemote() {
   const onFirmwareTab = $('#tab-firmware').getAttribute('aria-selected') === 'true';
   $('#fw-available').hidden = !key || key === dismissed || onFirmwareTab || isUpdating();
   if (key) {
-    $('#fw-available-text').textContent = `Firmware v${release.version} is available. ${runningText()}`;
+    $('#fw-available-text').textContent = `${available} ${runningText()}`;
     $('#fw-available').dataset.key = key;
   }
-
-  $('#fw-switch').hidden = !app.ready || app.target !== 'nrf52840' || !largeEntry() || isUpdating();
-  $('#fw-switch-install').disabled = app.busy || downloading;
 
   const latest = forThisBadge(manifest?.latest);
   $('#fw-dev').hidden = !latest;
@@ -144,7 +152,7 @@ export function updateRemote() {
     );
   }
   // a firmware loader keeps no previous firmware
-  $('#fw-dev-fallback').hidden = app.fwLoader;
+  $('#fw-dev-fallback').hidden = app.fwLoader || targetFor(latest) === LARGE;
   $('#fw-dev-install').disabled = !app.ready || app.busy || downloading;
 }
 
@@ -197,15 +205,13 @@ async function selectFile(file) {
 
 const KEEP_NEARBY = 'This takes a few minutes. Keep the badge powered and nearby, and keep this page open.';
 
-const SWITCH_TO_LARGE = 'You are about to install a firmware loader in place of the second firmware slot. ' +
-  'Files and settings stay. Going back to the normal firmware needs USB recovery.';
+const SWITCH_TO_LARGE = 'This update moves the badge to a new setup with more room for firmware. ' +
+  'It installs a firmware loader in place of the second firmware slot. Files and settings stay. ' +
+  'Going back to the old setup needs USB recovery.';
 
 // loaderPackage: firmware loader to install first
 async function install(firmware, title = 'Update the firmware?', message = KEEP_NEARBY, loaderPackage = null) {
-  if (app.ready && isSwitchToLarge(firmware)) {
-    title = 'Upgrade to the large firmware?';
-    message = `${SWITCH_TO_LARGE} ${message}`;
-  }
+  if (app.ready && isSwitchToLarge(firmware)) message = `${SWITCH_TO_LARGE} ${message}`;
   const confirmed = await confirmDialog(title, message, 'Update');
   if (!confirmed) return;
 
@@ -541,8 +547,8 @@ async function publishedLoader() {
 }
 
 // Downloads and installs a package published with the site.
-async function installPublished(entry, title, message, target) {
-  const file = fileFor(entry, target);
+async function installPublished(entry, title, message) {
+  const file = packageFor(entry);
   if (!file) return;
   ++selection;
   downloading = true;
@@ -681,10 +687,6 @@ export function setupUpdate(onReconnect) {
   });
   const devMessage = ({ commit }) =>
     `This installs commit ${commit.slice(0, 7)}, a development build that has not been tested like a release. ${KEEP_NEARBY}`;
-  $('#fw-switch-install').addEventListener('click', () => {
-    const entry = largeEntry();
-    installPublished(entry, undefined, entry === manifest.latest ? devMessage(entry) : KEEP_NEARBY, LARGE);
-  });
   $('#fw-dev-install').addEventListener('click', () => {
     const { latest } = manifest;
     installPublished(latest, 'Flash the latest commit?', devMessage(latest));

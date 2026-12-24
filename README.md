@@ -155,9 +155,9 @@ The loader can be updated as well. `*-rev2-loader.zip` (`dfu_fw_loader_installer
 
 Large firmware for rev1
 -----------------
-An optional build for rev1 with room for 712 KB of firmware instead of 413 KB. It gives up the second firmware slot and gets the same Bluetooth firmware loader as rev2, so updates go through `LED_BLE_UPDATE` and the previous firmware does not come back by itself. Files and settings stay.
+The rev1 build with room for 712 KB of firmware instead of 413 KB. It gives up the second firmware slot and gets the same Bluetooth firmware loader as rev2, so updates go through `LED_BLE_UPDATE` and the previous firmware does not come back by itself. Files and settings stay.
 
-To switch, press "Upgrade this badge" in the web UI's Firmware tab, or choose `*-rev1-large.zip` there. It installs the loader first, asks for `LED_BLE_UPDATE` and then installs the firmware, about 2 minutes in total. If the web UI does not find the loader, install `*-rev1-loader.bin` first and the zip after it. If the switch breaks off, the badge either returns to its previous firmware when it restarts or waits in the loader for the rest.
+The web UI moves rev1 badges to it with their next update, whichever version that is, and says so before it starts. Choosing `*-rev1-large.zip` in the Firmware Update tab does the same. It installs the loader first, asks for `LED_BLE_UPDATE` and then installs the firmware, about 2 minutes in total. If the web UI does not find the loader, install `*-rev1-loader.bin` first and the zip after it. If the switch breaks off, the badge either returns to its previous firmware when it restarts or waits in the loader for the rest.
 
 To start the loader without working firmware, hold the bottom two buttons for 3 seconds while the badge starts. It also starts after the firmware failed to start three times.
 

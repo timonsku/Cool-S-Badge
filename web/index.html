@@ -372,18 +372,6 @@
         </div>
       </div>
 
-      <!-- rev1 with two firmware slots -->
-      <div id="fw-switch" class="banner info" hidden>
-        <p>
-          You can upgrade this rev1 badge to a new bootloading mechanism that allows to free up a lot more space for
-          firmware. Future firmware updates might not be available for this old setup as it's already hitting the limit.
-          This is a bit of a hack but seems to work well and you can always go back via USB Serial recovery.
-        </p>
-        <div class="row">
-          <button id="fw-switch-install" type="button" class="primary">Upgrade this badge</button>
-        </div>
-      </div>
-
       <div id="press-prompt" class="press-prompt" role="alert" hidden>
         <h3>Press all 4 buttons on the badge twice</h3>
         <ol>
@@ -415,9 +403,9 @@
 
       <h2>New firmware</h2>
       <p class="hint">
-        Download a <code>*-dfu.zip</code> from the
+        Download the firmware for your badge from the
         <a href="https://github.com/timonsku/Cool-S-Badge/releases" target="_blank" rel="noopener noreferrer">releases</a>,
-        then select it here.
+        <code>*-rev1-large.zip</code> or <code>*-rev2.zip</code>, then select it here.
         Newer firmware asks you to press all 4 buttons on the badge twice before it accepts an update.
       </p>
       <label id="firmware-drop" class="dropzone">
