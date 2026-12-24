@@ -250,6 +250,7 @@ static volatile int selected;
 #define BRIGHTNESS_STEP_MS 100
 #define POWER_OFF_HOLD_MS 1000
 #define BATTERY_SHOW_MS 3000
+#define USB_WAKEUP_SHOW_MS 1000
 /* lets the battery voltage recover with the LEDs off */
 #define BATTERY_SETTLE_MS 100
 /* uptime until which the battery is shown, 0 if it is not */
@@ -1409,7 +1410,7 @@ int save_gif_to_file(const char *filename, const uint8_t* gif_data, size_t gif_s
 	return rc;
 }
 
-// until a front button is pressed or USB is plugged in
+// until a front button is pressed, see usb_wakeup() for USB
 static void system_off(void)
 {
 	update_trial_clear_starts();
@@ -1428,29 +1429,57 @@ static void system_off(void)
 	(void)irq_lock();
 	sys_clock_disable();
 #endif
+	nrfx_reset_reason_clear(UINT32_MAX);
 	sys_poweroff();
 }
 
-#ifdef CONFIG_BADGE_FUEL_GAUGE
-/*
- * The nRF54LM20A also wakes when USB is unplugged, which should leave the badge
- * off. The reset reasons add up until the next System OFF, so a later restart
- * has more than this one.
- */
-static void stay_off_after_unplugging(void)
+// Turns off again if USB is unplugged, returns true if a button is pressed.
+static bool usb_wakeup_wait(int ms)
 {
-	if (nrfx_reset_reason_get() != NRFX_RESET_REASON_VBUS_MASK) {
-		return;
-	}
-	// the voltage takes a moment to drop
-	for (int i = 0; i < 10; i++) {
+	for (; ms > 0; ms -= 20) {
+		for (int i = 0; i < ARRAY_SIZE(wakeup_buttons); i++) {
+			if (gpio_pin_get_dt(&wakeup_buttons[i]) > 0) {
+				return true;
+			}
+		}
 		if (!battery_usb_present()) {
+			regulator_disable(led_en);
 			system_off();
 		}
 		k_sleep(K_MSEC(20));
 	}
+	return false;
 }
-#endif
+
+/*
+ * Plugging in USB wakes the badge from System OFF, on rev2 unplugging does too.
+ * Only a button may turn it on, so this shows the battery and turns it off
+ * again. The reset reasons add up until the next System OFF, so a later restart
+ * has more than this one.
+ */
+static int usb_wakeup(void)
+{
+	if (nrfx_reset_reason_get() != NRFX_RESET_REASON_VBUS_MASK) {
+		return 0;
+	}
+	// the fuel gauge needs two measurements, the second is in display_battery()
+	battery_update(true);
+	// after unplugging, the voltage takes a moment to drop
+	if (usb_wakeup_wait(200)) {
+		return 0;
+	}
+	display_battery();
+	battery_shown_until = 0;
+	bool pressed = usb_wakeup_wait(USB_WAKEUP_SHOW_MS);
+	regulator_disable(led_en);
+	if (!pressed) {
+		system_off();
+	}
+	return 0;
+}
+
+// before USB is enabled, so a computer does not see the badge come and go
+SYS_INIT(usb_wakeup, APPLICATION, 0);
 
 static void power_off_now(void)
 {
@@ -1620,9 +1649,6 @@ int main(void)
 {
 	int err;
 	int rc;
-#ifdef CONFIG_BADGE_FUEL_GAUGE
-	stay_off_after_unplugging();
-#endif
 	regulator_enable(led_en);
 	LOG_INF("build time: " __DATE__ " " __TIME__);
 

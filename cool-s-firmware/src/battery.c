@@ -147,7 +147,7 @@ static void log_reading(int32_t mv, bool unloaded)
 
 void battery_update(bool unloaded)
 {
-	bool usb = nrf_power_usbregstatus_vbusdet_get(NRF_POWER);
+	bool usb = battery_usb_present();
 	int32_t mv = 0;
 	int rc = usb ? 0 : read_mv(&mv);
 
@@ -186,6 +186,11 @@ static void measure(struct k_work *work)
 	ARG_UNUSED(work);
 	battery_update(false);
 	k_work_schedule(&measure_work, BATTERY_INTERVAL);
+}
+
+bool battery_usb_present(void)
+{
+	return nrf_power_usbregstatus_vbusdet_get(NRF_POWER);
 }
 
 int battery_init(void)

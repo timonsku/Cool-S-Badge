@@ -109,6 +109,7 @@ Turn On/Off
 ----------------
 Hold the top two buttons for a second, until the LEDs go dark, then let go to turn off.
 Press a button to turn it back on, on rev1 any except the top left one, on rev2 any of the four.
+Plugging in USB does not turn it on (firmware newer than v0.12). The LEDs show for a second that it is charging, all blue on rev1 and the battery percentage on rev2, then it is off again. The buttons also turn it on while it is plugged in.
 Firmware up to v0.6 used the bottom two buttons for this.
 
 Buttons

@@ -27,7 +27,7 @@ void battery_update(bool unloaded);
 /* The latest measurement */
 void battery_get(struct battery_state *out);
 
-/* Whether USB power is present, also before battery_init() (rev2 only) */
+/* Whether USB power is present, also before battery_init() */
 bool battery_usb_present(void);
 
 /* Whether the LEDs should be off for a reading */

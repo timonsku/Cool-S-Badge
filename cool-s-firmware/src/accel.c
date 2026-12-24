@@ -544,16 +544,19 @@ void accel_power_off(void)
 {
 	struct k_work_sync sync;
 
-	if (!events_ready) {
+	if (!device_is_ready(accel)) {
 		return;
 	}
-	atomic_set(&powered_off, 1);
-	k_work_cancel_sync(&configure_work, &sync);
-	k_work_cancel_sync(&listen_switch_work, &sync);
-	k_work_cancel_delayable_sync(&listen_work, &sync);
-	k_work_cancel_delayable_sync(&rearm_work, &sync);
-	gpio_pin_interrupt_configure_dt(&int1, GPIO_INT_DISABLE);
-	k_work_cancel_sync(&read_work, &sync);
+	/* not yet when USB woke the badge */
+	if (events_ready) {
+		atomic_set(&powered_off, 1);
+		k_work_cancel_sync(&configure_work, &sync);
+		k_work_cancel_sync(&listen_switch_work, &sync);
+		k_work_cancel_delayable_sync(&listen_work, &sync);
+		k_work_cancel_delayable_sync(&rearm_work, &sync);
+		gpio_pin_interrupt_configure_dt(&int1, GPIO_INT_DISABLE);
+		k_work_cancel_sync(&read_work, &sync);
+	}
 	if (lis2dw12_data_rate_set(&ctx, LIS2DW12_XL_ODR_OFF) != 0) {
 		LOG_ERR("Could not turn the accelerometer off");
 	}
