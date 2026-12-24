@@ -1,6 +1,7 @@
 /*
  * Settings storage. The file is a CBOR map:
- *   {"brightness": 0..100, "name": tstr, "default_file": tstr, "accel": bstr}
+ *   {"brightness": 0..100, "name": tstr, "default_file": tstr, "accel": bstr,
+ *    "fast_charging": bool, "charging_led": bool}
  * Unknown keys are skipped and missing ones keep their default.
  *
  * Up to v0.9 the file had "boot" (start mode) and "default_png", "default_gif",
@@ -19,6 +20,7 @@
 #include <mgmt/mcumgr/util/zcbor_bulk.h>
 
 #include "badge_settings.h"
+#include "battery.h"
 #include "media_files.h"
 
 LOG_MODULE_REGISTER(badge_settings);
@@ -36,6 +38,7 @@ static const char *const legacy_dirs[] = {"png", "gif", "lua"};
 
 static struct badge_settings settings = {
 	.brightness = DEFAULT_BRIGHTNESS,
+	.charging_led = true,
 };
 K_MUTEX_DEFINE(settings_lock);
 
@@ -86,7 +89,7 @@ static void save(struct k_work *work)
 	badge_settings_get(&s);
 
 	ZCBOR_STATE_E(zse, 1, buf, sizeof(buf), 1);
-	bool ok = zcbor_map_start_encode(zse, 4) &&
+	bool ok = zcbor_map_start_encode(zse, 6) &&
 		  zcbor_tstr_put_lit(zse, "brightness") && zcbor_uint32_put(zse, s.brightness) &&
 		  zcbor_tstr_put_lit(zse, "name") && zcbor_tstr_put_term(zse, s.name, sizeof(s.name)) &&
 		  zcbor_tstr_put_lit(zse, "default_file") &&
@@ -95,7 +98,11 @@ static void save(struct k_work *work)
 		  zcbor_tstr_put_lit(zse, "accel") &&
 		  zcbor_bstr_encode_ptr(zse, (const char *)s.accel, sizeof(s.accel)) &&
 #endif
-		  zcbor_map_end_encode(zse, 4);
+#ifdef CONFIG_BADGE_FUEL_GAUGE
+		  zcbor_tstr_put_lit(zse, "fast_charging") && zcbor_bool_put(zse, s.fast_charging) &&
+		  zcbor_tstr_put_lit(zse, "charging_led") && zcbor_bool_put(zse, s.charging_led) &&
+#endif
+		  zcbor_map_end_encode(zse, 6);
 	if (!ok) {
 		LOG_ERR("Could not encode the settings");
 		return;
@@ -138,6 +145,8 @@ static int load_cbor(void)
 	struct zcbor_string boot = { 0 };
 	struct zcbor_string legacy[ARRAY_SIZE(legacy_dirs)] = { 0 };
 	struct zcbor_string accel = { 0 };
+	bool fast_charging = settings.fast_charging;
+	bool charging_led = settings.charging_led;
 	size_t decoded;
 
 	if (len < 0) {
@@ -155,6 +164,8 @@ static int load_cbor(void)
 		ZCBOR_MAP_DECODE_KEY_DECODER("default_gif", zcbor_tstr_decode, &legacy[1]),
 		ZCBOR_MAP_DECODE_KEY_DECODER("default_lua", zcbor_tstr_decode, &legacy[2]),
 		ZCBOR_MAP_DECODE_KEY_DECODER("accel", zcbor_bstr_decode, &accel),
+		ZCBOR_MAP_DECODE_KEY_DECODER("fast_charging", zcbor_bool_decode, &fast_charging),
+		ZCBOR_MAP_DECODE_KEY_DECODER("charging_led", zcbor_bool_decode, &charging_led),
 	};
 	if (zcbor_map_decode_bulk(zsd, fields, ARRAY_SIZE(fields), &decoded)) {
 		return -EINVAL;
@@ -186,6 +197,8 @@ static int load_cbor(void)
 	if (accel.value && badge_accel_valid(accel.value, accel.len)) {
 		memcpy(settings.accel, accel.value, accel.len);
 	}
+	settings.fast_charging = fast_charging;
+	settings.charging_led = charging_led;
 	return 0;
 }
 
@@ -253,12 +266,85 @@ int badge_settings_set_accel(const uint8_t *values, size_t len)
 
 #endif
 
+#ifdef CONFIG_BADGE_FUEL_GAUGE
+
+static void apply_fast_charging(void)
+{
+	int rc = battery_set_fast_charging(settings.fast_charging);
+
+	if (rc) {
+		LOG_ERR("Could not set the charge current: %d", rc);
+	}
+}
+
+static void apply_charging_led(void)
+{
+	int rc = battery_set_charging_led(settings.charging_led);
+
+	if (rc) {
+		LOG_ERR("Could not set the charging LED: %d", rc);
+	}
+}
+
+int badge_settings_set_fast_charging(bool fast)
+{
+	if (settings.fast_charging != fast) {
+		settings.fast_charging = fast;
+		changed();
+		apply_fast_charging();
+	}
+	return 0;
+}
+
+int badge_settings_set_charging_led(bool on)
+{
+	if (settings.charging_led != on) {
+		settings.charging_led = on;
+		changed();
+		apply_charging_led();
+	}
+	return 0;
+}
+
+#else
+
+static void apply_fast_charging(void)
+{
+}
+
+static void apply_charging_led(void)
+{
+}
+
+int badge_settings_set_fast_charging(bool fast)
+{
+	ARG_UNUSED(fast);
+	return -ENOTSUP;
+}
+
+int badge_settings_set_charging_led(bool on)
+{
+	ARG_UNUSED(on);
+	return -ENOTSUP;
+}
+
+#endif
+
+void badge_settings_load_charging(void)
+{
+	load_cbor();
+	apply_charging_led();
+	apply_fast_charging();
+}
+
 void badge_settings_load(void)
 {
 	accel_defaults(settings.accel);
 	int rc = load_cbor();
 
 	accel_configure(settings.accel);
+	apply_charging_led();
+	apply_fast_charging();
 	if (rc == 0) {
 		LOG_INF("Settings loaded");
 	} else {

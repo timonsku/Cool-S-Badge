@@ -136,6 +136,17 @@ Updating from v0.9 or older: the default of the mode the badge started in become
 
 Firmware v0.7 to v0.9: the top buttons step through the modes (picture, GIF, Lua script), the bottom buttons through the files of that mode. Each mode has its own default (`default_png`, `default_gif`, `default_lua` in `settings.cbor`, else default.png and so on in the root), and the Settings tab picks the mode the badge starts in.
 
+Settings
+-----------------
+
+Set your name for the badge, this then also changes the BLE advertisement.
+
+Brightness adjustment, this is kept accross reboots.
+
+The rev2 badge charges with 500 mA. The fast charging setting raises that to 800 mA (firmware newer than v0.13), for batteries rated for it and USB ports or chargers that supply at least 1 A. Don't fast charge unattended, and don't leave the badge in a hot environment while charging with the stock battery, which is rated for 0.5C-1C, 800mA would be 0.8C for this battery.
+
+The charging LED on the back can be turned off as well.
+
 Bootloader details
 -----------------
 

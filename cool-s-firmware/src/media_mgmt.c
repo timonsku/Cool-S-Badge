@@ -19,8 +19,8 @@
  *                                     unless it failed
  *  10 write  {}                   {}  restart and erase all storage, settings included
  *  11 read   {}                   {brightness, name, default, max, default_file, path_max,
- *                                     accel?, accel_rate?}
- *  12 write  {brightness?, name?, default_file?, accel?}  {}
+ *                                     accel?, accel_rate?, fast_charging?, charging_led?}
+ *  12 write  {brightness?, name?, default_file?, accel?, fast_charging?, charging_led?}  {}
  *                                     any of them, see badge_settings.h
  *  13 read   {}                   {usb, mv?, percent?}  the battery, see battery.h; mv and
  *                                     percent only off USB, once there is a reading
@@ -31,6 +31,7 @@
  * brightness is in percent, name is the Bluetooth name after "LED_BLE_" and
  * accel as in accel.h. name and accel reset to their default if empty.
  * default_file is relative to the root, "" for the first file there is.
+ * fast_charging and charging_led are booleans, on rev2 only.
  * 6, 7 and 14 to 16 take a full path such as "/lfs1/settings.cbor". Hidden
  * files are neither listed nor accepted.
  *
@@ -572,6 +573,10 @@ static int media_settings(struct smp_streamer *ctxt)
 	     zcbor_bstr_encode_ptr(zse, (const char *)s.accel, sizeof(s.accel)) &&
 	     zcbor_tstr_put_lit(zse, "accel_rate") && zcbor_uint32_put(zse, accel_rate());
 #endif
+#ifdef CONFIG_BADGE_FUEL_GAUGE
+	ok = ok && zcbor_tstr_put_lit(zse, "fast_charging") && zcbor_bool_put(zse, s.fast_charging) &&
+	     zcbor_tstr_put_lit(zse, "charging_led") && zcbor_bool_put(zse, s.charging_led);
+#endif
 
 	return MGMT_RETURN_CHECK(ok);
 }
@@ -582,6 +587,8 @@ static int media_settings_set(struct smp_streamer *ctxt)
 	struct zcbor_string file = { 0 };
 	struct zcbor_string accel = { 0 };
 	uint32_t brightness = 0;
+	bool fast_charging = false;
+	bool charging_led = false;
 	size_t decoded;
 
 	struct zcbor_map_decode_key_val fields[] = {
@@ -589,6 +596,8 @@ static int media_settings_set(struct smp_streamer *ctxt)
 		ZCBOR_MAP_DECODE_KEY_DECODER("name", zcbor_tstr_decode, &name),
 		ZCBOR_MAP_DECODE_KEY_DECODER("default_file", zcbor_tstr_decode, &file),
 		ZCBOR_MAP_DECODE_KEY_DECODER("accel", zcbor_bstr_decode, &accel),
+		ZCBOR_MAP_DECODE_KEY_DECODER("fast_charging", zcbor_bool_decode, &fast_charging),
+		ZCBOR_MAP_DECODE_KEY_DECODER("charging_led", zcbor_bool_decode, &charging_led),
 	};
 
 	if (zcbor_map_decode_bulk(ctxt->reader->zs, fields, ARRAY_SIZE(fields), &decoded)) {
@@ -601,6 +610,9 @@ static int media_settings_set(struct smp_streamer *ctxt)
 		return MGMT_ERR_EINVAL;
 	}
 	if (fields[3].found && !IS_ENABLED(CONFIG_BADGE_ACCEL)) {
+		return MGMT_ERR_ENOTSUP;
+	}
+	if ((fields[4].found || fields[5].found) && !IS_ENABLED(CONFIG_BADGE_FUEL_GAUGE)) {
 		return MGMT_ERR_ENOTSUP;
 	}
 	if (fields[3].found && !badge_accel_valid(accel.value, accel.len)) {
@@ -617,6 +629,12 @@ static int media_settings_set(struct smp_streamer *ctxt)
 	}
 	if (fields[3].found) {
 		badge_settings_set_accel(accel.value, accel.len);
+	}
+	if (fields[4].found) {
+		badge_settings_set_fast_charging(fast_charging);
+	}
+	if (fields[5].found) {
+		badge_settings_set_charging_led(charging_led);
 	}
 
 	return MGMT_ERR_EOK;

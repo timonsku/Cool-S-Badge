@@ -24,10 +24,16 @@ struct badge_settings {
 	char default_file[BADGE_PATH_MAX + 1];
 	/* event settings, see accel.h (rev2 only) */
 	uint8_t accel[ACCEL_PARAMS];
+	/* rev2 only */
+	bool fast_charging;
+	bool charging_led;
 };
 
 /* Call once storage is mounted */
 void badge_settings_load(void);
+
+/* Applies only the charging settings, for when the badge turns off again right away */
+void badge_settings_load_charging(void);
 
 /* Saves pending changes */
 void badge_settings_flush(void);
@@ -54,6 +60,10 @@ int badge_settings_set_default(const char *path, size_t len);
  */
 bool badge_accel_valid(const uint8_t *values, size_t len);
 int badge_settings_set_accel(const uint8_t *values, size_t len);
+
+/* Return -ENOTSUP on rev1 */
+int badge_settings_set_fast_charging(bool fast);
+int badge_settings_set_charging_led(bool on);
 
 /* "" for none */
 void badge_settings_default(char *out, size_t len);

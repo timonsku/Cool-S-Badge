@@ -352,6 +352,25 @@
       </form>
       <p id="settings-name-hint" class="hint" aria-live="polite"></p>
 
+      <div id="settings-charging" class="charging-settings" hidden>
+        <h2>Charging</h2>
+        <label class="switch">
+          <input id="settings-fast-charging" type="checkbox" role="switch" autocomplete="off" disabled
+                 aria-describedby="settings-fast-charging-hint">
+          <span>Fast charging</span>
+        </label>
+        <p id="settings-fast-charging-hint" class="hint">
+          Charges with 800 mA instead of 500 mA. Only turn it on if the battery is rated for it (in case you use a custom battery), and use a USB
+          port or charger that supplies at least 1 A. Don't fast charge unattended, and don't leave the badge in a hot environment while charging.
+        </p>
+        <label class="switch">
+          <input id="settings-charging-led" type="checkbox" role="switch" autocomplete="off" disabled
+                 aria-describedby="settings-charging-led-hint">
+          <span>Charging light</span>
+        </label>
+        <p id="settings-charging-led-hint" class="hint">The LED on the back that lights up while the battery charges.</p>
+      </div>
+
       <div id="settings-motion" hidden>
         <h2>Motion</h2>
         <p class="hint">

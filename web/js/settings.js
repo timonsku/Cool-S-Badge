@@ -32,6 +32,9 @@ const ACCEL = [
     text: (v, hz) => (v ? `${((512 * v) / hz).toFixed(1)} s` : ms(16, hz)) },
 ];
 
+// Switches of rev2's charging settings, by their field of settings()
+const CHARGING = { fast_charging: '#settings-fast-charging', charging_led: '#settings-charging-led' };
+
 // undefined: not read yet, null: not supported
 let settings;
 let loading = false;
@@ -98,6 +101,7 @@ function show() {
   if (known && settings.accel) {
     ACCEL.forEach((_, i) => { $(`#settings-accel-${i}`).value = settings.accel[i] ?? ACCEL[i].min; });
   }
+  for (const [field, id] of Object.entries(CHARGING)) $(id).checked = Boolean(settings?.[field]);
   update();
 }
 
@@ -165,6 +169,9 @@ function update() {
     $('#settings-accel-reset').disabled = !app.ready || app.busy;
   }
 
+  $('#settings-charging').hidden = !(known && 'fast_charging' in settings);
+  for (const id of Object.values(CHARGING)) $(id).disabled = !known || !app.ready || app.busy;
+
   const input = $('#settings-name');
   const name = input.value.trim();
   const problem = nameProblem(name);
@@ -208,6 +215,18 @@ export function setupSettings() {
       });
       // restore the previous choice if it failed
       if (settings && settings.boot === before) show();
+    });
+  }
+
+  for (const [field, id] of Object.entries(CHARGING)) {
+    $(id).addEventListener('change', async ({ target }) => {
+      const value = target.checked;
+      await app.run(async () => {
+        await app.badge.setSettings({ [field]: value });
+        settings[field] = value;
+      });
+      // shows the previous value again if it failed
+      show();
     });
   }
 

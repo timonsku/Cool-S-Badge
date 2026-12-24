@@ -30,6 +30,10 @@ void battery_get(struct battery_state *out);
 /* Whether USB power is present, also before battery_init() */
 bool battery_usb_present(void);
 
+/* rev2 only, both apply until the next restart */
+int battery_set_fast_charging(bool fast);
+int battery_set_charging_led(bool on);
+
 /* Whether the LEDs should be off for a reading */
 static inline bool battery_wants_unloaded(void)
 {

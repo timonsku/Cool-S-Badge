@@ -1451,6 +1451,17 @@ static bool usb_wakeup_wait(int ms)
 	return false;
 }
 
+// The nPM1300's drivers reset it at every start, before main() loads the settings.
+static void load_charging_settings(void)
+{
+	littlefs_mnt.flags = FS_MOUNT_FLAG_READ_ONLY | FS_MOUNT_FLAG_NO_FORMAT;
+	if (fs_mount(&littlefs_mnt) == 0) {
+		badge_settings_load_charging();
+		fs_unmount(&littlefs_mnt);
+	}
+	littlefs_mnt.flags = 0;
+}
+
 /*
  * Plugging in USB wakes the badge from System OFF, on rev2 unplugging does too.
  * Only a button may turn it on, so this shows the battery and turns it off
@@ -1461,6 +1472,9 @@ static int usb_wakeup(void)
 {
 	if (nrfx_reset_reason_get() != NRFX_RESET_REASON_VBUS_MASK) {
 		return 0;
+	}
+	if (IS_ENABLED(CONFIG_BADGE_FUEL_GAUGE)) {
+		load_charging_settings();
 	}
 	// the fuel gauge needs two measurements, the second is in display_battery()
 	battery_update(true);

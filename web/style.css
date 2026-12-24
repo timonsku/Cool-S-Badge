@@ -384,7 +384,8 @@ dialog p { overflow-wrap: anywhere; }
 .studio-tools h2 { margin-top: 20px; }
 .studio-tools h2:first-child { margin-top: 0; }
 .live-switch { margin-left: 0; font-weight: 600; }
-.live-switch input:disabled { opacity: .4; cursor: not-allowed; }
+.live-switch input:disabled, .charging-settings input:disabled { opacity: .4; cursor: not-allowed; }
+.charging-settings .switch { width: fit-content; margin: 12px 0 0; font-weight: 600; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
 .danger { border-color: var(--bad); color: var(--bad); }
 
