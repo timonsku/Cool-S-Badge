@@ -632,16 +632,6 @@ dialog p { overflow-wrap: anywhere; }
 .slider { display: flex; align-items: center; gap: 12px; max-width: 480px; }
 .slider input { flex: 1; min-width: 0; height: 40px; accent-color: var(--ink); }
 .slider output { min-width: 4.5ch; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
-.choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; }
-.choices legend { padding: 0; }
-.choices legend h2 { margin-top: 20px; }
-.choices label {
-  display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 14px;
-  border: 2px solid var(--ink); border-radius: 4px; background: var(--mask); cursor: pointer;
-}
-.choices label:has(:checked) { background: var(--ink); color: var(--mask); font-weight: 600; }
-.choices label:has(:disabled) { opacity: .4; cursor: not-allowed; }
-.choices input { margin: 0; accent-color: var(--led); }
 .name-field { flex: 1 1 260px; flex-wrap: nowrap; gap: 0; max-width: 360px; }
 .name-prefix {
   align-self: stretch; display: flex; align-items: center; padding: 0 8px;

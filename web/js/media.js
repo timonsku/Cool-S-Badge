@@ -1,6 +1,6 @@
 import { app } from './app.js';
 import { $, el, notify, confirmDialog, setupTabs, touchScreen } from './dom.js';
-import { DEFAULTS, FORMATS, setScriptBoard, blocksFor, deviceName, uniqueName, formatBytes } from './formats.js';
+import { FORMATS, setScriptBoard, blocksFor, deviceName, uniqueName, formatBytes } from './formats.js';
 import { createZip, readZip } from './zip.js';
 import { editScript } from './code.js';
 import { editImage } from './draw.js';
@@ -21,9 +21,9 @@ let dir = 'gif';
 // the All tab is open
 let allShown = false;
 let storage; // undefined: not loaded, null: firmware without media management
-// Default file by folder, relative to the root. '' for default.<folder> in the root, null if
-// the firmware has no such setting.
-let defaults;
+// { file, max } with the default file relative to the root, '' for none. null if the firmware has no such setting.
+let start;
+let fileManager = false;
 // by folder, null if not supported by the firmware
 const noFiles = () => Object.fromEntries(Object.keys(FORMATS).map((folder) => [folder, []]));
 let files = noFiles();
@@ -47,7 +47,8 @@ function clearPreviews() {
 export function resetMedia() {
   clearPreviews();
   storage = undefined;
-  defaults = undefined;
+  start = undefined;
+  fileManager = false;
   files = noFiles();
   resetBrowser();
   render();
@@ -57,59 +58,37 @@ export async function refreshMedia() {
   setScriptBoard(app.soc);
   const info = await app.badge.storage();
   const found = noFiles();
-  let set = null;
+  let settings = null;
   if (info) {
     for (const folder of Object.keys(found)) found[folder] = await app.badge.list(folder);
-    const settings = await app.badge.settings();
-    if (settings && 'default_file' in settings) {
-      // v0.10+
-      set = { single: true, file: settings.default_file, max: settings.path_max };
-    } else if (settings && 'default_png' in settings) {
-      set = Object.fromEntries(Object.keys(FORMATS).map((folder) => [folder, settings[`default_${folder}`] ?? '']));
-      set.max = settings.path_max;
-    }
+    settings = await app.badge.settings();
   }
   storage = info;
-  defaults = set;
+  // v0.9+
+  fileManager = Boolean(settings && 'path_max' in settings);
+  // v0.10+
+  start = settings && 'default_file' in settings ? { file: settings.default_file, max: settings.path_max } : null;
   files = found;
   render();
   if (allShown) await refreshBrowser();
 }
 
 export const storageInfo = () => storage;
-export const fileManagerSupported = () => Boolean(defaults);
-// v0.10+ has one default file, older firmware one per mode
-export const singleDefault = () => Boolean(defaults?.single);
+export const fileManagerSupported = () => fileManager;
+export const isDefault = (path) => Boolean(start) && start.file === path;
 
-// Path of a mode's default file. From v0.10 on the single default file, or '' if it is in another folder.
-export function defaultFor(folder) {
-  if (defaults?.single) return defaults.file.startsWith(`${folder}/`) ? defaults.file : '';
-  return defaults?.[folder] || `default.${folder}`;
+// Only files directly in the media folders can be the default.
+export function canBeDefault(path) {
+  const [folder, name, ...rest] = path.split('/');
+  return Boolean(start) && Boolean(name) && !rest.length && Object.hasOwn(FORMATS, folder) && Boolean(files[folder]) &&
+    FORMATS[folder].extension.test(name) && utf8.encode(path).length <= start.max;
 }
 
-// The folder of a possible default file, null if it cannot be one.
-export function defaultKind(path) {
-  if (!defaults) return null;
-  const folder = Object.keys(FORMATS).find((name) => FORMATS[name].extension.test(path));
-  if (!folder || !files[folder] || utf8.encode(path).length > defaults.max) return null;
-  // v0.10+ only shows files directly in the media folders
-  if (defaults.single && !new RegExp(`^${folder}/[^/]+$`).test(path)) return null;
-  return folder;
-}
-
-// Sets the default file.
-export function makeDefault(folder, path) {
+export function makeDefault(path) {
   return app.run(async () => {
-    if (defaults?.single) {
-      await app.badge.setSettings({ default_file: path });
-    } else {
-      // the file in the root is the default without a setting
-      await app.badge.setSettings({ [`default_${folder}`]: path === `default.${folder}` ? '' : path });
-    }
+    await app.badge.setSettings({ default_file: path });
     await refreshMedia();
-    notify(defaults?.single
-      ? `The badge now starts with ${path}.`
-      : `The badge now starts its ${FORMATS[folder].label} mode with ${path}.`, 'success');
+    notify(`The badge now starts with ${path}.`, 'success');
   });
 }
 
@@ -177,11 +156,11 @@ function renderFiles() {
     show.addEventListener('click', () => showFile(folder, file.name));
 
     const path = `${folder}/${file.name}`;
-    const isDefault = defaultFor(folder) === path;
-    const choose = defaultKind(path) === folder && !isDefault
+    const chosen = isDefault(path);
+    const choose = canBeDefault(path) && !chosen
       ? el('button', { type: 'button', 'aria-label': `Make ${file.name} the default`, textContent: 'Make default' })
       : null;
-    choose?.addEventListener('click', () => makeDefault(folder, path));
+    choose?.addEventListener('click', () => makeDefault(path));
 
     const thumb = el('div', { className: 'thumb', hidden: !previewsOn });
     const dimensions = el('span', { className: 'dimensions' });
@@ -195,7 +174,7 @@ function renderFiles() {
       thumb,
       el('div', { className: 'file-info' },
         el('strong', { title: file.name }, file.name),
-        ...(isDefault ? [el('span', { className: 'tag' }, 'Default')] : []),
+        ...(chosen ? [el('span', { className: 'tag' }, 'Default')] : []),
         el('span', { title: `Takes ${formatBytes(onFlash)} of flash` }, formatBytes(file.size)),
         dimensions),
       ...(actions.length > 1 ? [el('div', { className: 'file-actions' }, ...actions)] : actions));
@@ -219,21 +198,12 @@ function render() {
   $('#lua-help').hidden = dir !== 'lua';
   $('#py-help').hidden = dir !== 'py';
   $('#preview-switch').hidden = allShown;
-  const { label, noun } = FORMATS[dir];
-  const fromRoot = defaultFor(dir) === `default.${dir}`;
-  $('#folder-default').hidden = !defaults || files[dir] === null;
-  if (defaults?.single) {
-    $('#folder-default').textContent = (defaults.file
-      ? `The badge starts with /${defaults.file}. `
-      : 'The badge starts with its first picture, or its first GIF or script if it has no pictures. ' +
-        '"Make default" picks a file to start with. ') +
-      'The lower buttons step through all pictures, then the GIFs, then the scripts.';
-  } else {
-    $('#folder-default').textContent = fromRoot
-      ? `The badge starts this mode with default.${dir} in the root of its storage, if there is one, ` +
-        `or else the first ${label} ${noun} here. "Make default" picks another.`
-      : `The badge starts this mode with /${defaultFor(dir)}, or with default.${dir} in the root if that is gone.`;
-  }
+  $('#folder-default').hidden = !start || files[dir] === null;
+  $('#folder-default').textContent = (start?.file
+    ? `The badge starts with /${start.file}. `
+    : 'The badge starts with its first picture, or its first GIF or script if it has no pictures. ' +
+      '"Make default" picks a file to start with. ') +
+    'The lower buttons step through all pictures, then the GIFs, then the scripts.';
   update();
 }
 
@@ -540,7 +510,7 @@ function fitDialog(items, folder) {
 }
 
 // backed up if the firmware cannot list files
-const KNOWN_ROOT_FILES = [...DEFAULTS, ...SETTINGS];
+const KNOWN_ROOT_FILES = ['default.gif', 'default.png', 'default.lua', ...SETTINGS];
 // CONFIG_MCUMGR_GRP_FS_PATH_LEN minus the mount point
 const MAX_PATH = 64 - '/lfs1/'.length;
 const utf8 = new TextEncoder();
@@ -585,8 +555,8 @@ async function saveBackup() {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     notify(`Saved ${entries.length} ${entries.length === 1 ? 'file' : 'files'} in the backup.`, 'success');
     if (!complete) {
-      notify('This firmware only lets the backup include the settings, the default images and the gif ' +
-        'and png folders. Update it to also back up any other files.');
+      notify('This firmware only lets the backup include the settings, default.gif, default.png and ' +
+        'default.lua, and the media folders. Update it to also back up any other files.');
     }
   } finally {
     showBackupProgress(null);
@@ -661,11 +631,7 @@ async function readBackup(file, complete) {
     let folder = null;
     let reason = null;
 
-    if (parts.length === 1 && DEFAULTS.includes(path.toLowerCase())) {
-      path = path.toLowerCase();
-      const format = FORMATS[path.split('.').pop()];
-      if (!format.inspect(entry.data)) reason = `not a valid ${format.noun}`;
-    } else if (parts.length === 2 && Object.hasOwn(FORMATS, parts[0].toLowerCase())) {
+    if (parts.length === 2 && Object.hasOwn(FORMATS, parts[0].toLowerCase())) {
       folder = parts[0].toLowerCase();
       if (files[folder] === null) {
         reason = 'not supported by this badge or its firmware';
@@ -692,8 +658,8 @@ async function readBackup(file, complete) {
     restore.push({ path, folder, data: entry.data });
   }
 
-  // default files and settings first, then the folders
-  const rank = ({ path }) => (KNOWN_ROOT_FILES.includes(path) ? 0 : path.includes('/') ? 2 : 1);
+  // settings first, then other files in the root, then the folders
+  const rank = ({ path }) => (SETTINGS.includes(path) ? 0 : path.includes('/') ? 2 : 1);
   restore.sort((a, b) => rank(a) - rank(b));
   return { restore, skipped };
 }
@@ -715,7 +681,6 @@ function restoreBackup(file) {
 
     const lines = [`${restore.length} ${restore.length === 1 ? 'file' : 'files'} will be written to the badge.`];
     if (replaced.length) lines.push(`Replaced: ${replaced.map(({ path }) => path).join(', ')}.`);
-    if (restore.some(({ path }) => DEFAULTS.includes(path))) lines.push('The default images are overwritten.');
     if (settings) lines.push('The settings are overwritten.');
     if (needed > available) {
       lines.push(`The backup needs about ${formatBytes(needed * storage.block)}, but only ` +

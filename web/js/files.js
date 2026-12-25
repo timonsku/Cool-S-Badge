@@ -2,9 +2,9 @@
 
 import { app } from './app.js';
 import { $, el, notify, confirmDialog, promptDialog } from './dom.js';
-import { DEFAULTS, FORMATS, blocksFor, formatBytes } from './formats.js';
+import { FORMATS, blocksFor, formatBytes } from './formats.js';
 import {
-  filesOn, refreshMedia, showFile, storageInfo, fileManagerSupported, singleDefault, defaultFor, defaultKind, makeDefault,
+  filesOn, refreshMedia, showFile, storageInfo, fileManagerSupported, isDefault, canBeDefault, makeDefault,
 } from './media.js';
 import { editScript } from './code.js';
 import { editImage } from './draw.js';
@@ -13,8 +13,6 @@ import { editImage } from './draw.js';
 const RESERVED_BLOCKS = 2;
 // CONFIG_MCUMGR_GRP_FS_PATH_LEN minus the mount point
 const MAX_PATH = 64 - '/lfs1/'.length;
-// ask before deleting these
-const IMPORTANT = new Set(['settings.cbor', ...DEFAULTS]);
 const utf8 = new TextEncoder();
 
 // current folder relative to the root
@@ -111,13 +109,10 @@ function renderEntry(entry) {
     const storage = storageInfo();
     const onFlash = storage ? blocksFor(entry.size, storage.block) * storage.block : 0;
     info.push(el('span', { title: `Takes ${formatBytes(onFlash)} of flash` }, formatBytes(entry.size)));
-    const kind = defaultKind(path);
-    // up to v0.9 each mode has its own default
-    const label = singleDefault() ? 'default' : `${FORMATS[kind]?.label} default`;
-    if (kind && defaultFor(kind) === path) {
-      info.unshift(el('span', { className: 'tag' }, label[0].toUpperCase() + label.slice(1)));
-    } else if (kind) {
-      actions.push(button('Make default', `Make ${entry.name} the ${label}`, () => makeDefault(kind, path)));
+    if (isDefault(path)) {
+      info.unshift(el('span', { className: 'tag' }, 'Default'));
+    } else if (canBeDefault(path)) {
+      actions.push(button('Make default', `Make ${entry.name} the default`, () => makeDefault(path)));
     }
     // media files open in the Draw or Code tab
     const [, folder] = path.match(/^([^/]+)\/[^/]+$/) ?? [];
@@ -155,7 +150,7 @@ export function updateBrowser() {
   for (const { node, browse } of buttons) node.disabled = browse ? !usable || app.busy : locked;
 
   let hint = 'Every file and folder on the badge. Files the badge does not know are kept and ignored. ' +
-    'The badge copes with any of them missing: without its default it shows the first file of a folder.';
+    'The badge copes with any of them missing: without its default file it shows the first one it has.';
   if (app.ready && entries === null) hint = '';
   else if (app.ready && storageInfo() && !supported) {
     hint = 'The firmware on this badge can only list its files. Update it to upload, rename and delete them here.';
@@ -228,9 +223,9 @@ async function remove(entry) {
         ? `${path} and the ${count} ${count === 1 ? 'file' : 'files'} in it will be removed from the badge.`
         : `The empty folder ${path} will be removed from the badge.`;
     }
-    const important = doomed.files.filter((file) => IMPORTANT.has(file));
+    const important = doomed.files.filter((file) => file === 'settings.cbor' || isDefault(file));
     if (important.length) {
-      message += ` That includes ${important.join(' and ')}, which the badge uses by default.`;
+      message += ` That includes ${important.join(' and ')}, which the badge uses when it starts.`;
     }
     if (!(await confirmDialog(`Delete this ${entry.isDir ? 'folder' : 'file'}?`, message, 'Delete'))) return;
 

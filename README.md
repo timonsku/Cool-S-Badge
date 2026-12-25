@@ -30,9 +30,9 @@ The Console tab shows the Zephyr log.
 The Recovery tab shows the badge's log over a USB cable and reinstalls the firmware through USB recovery, with a guide on how to enter it. It needs Web Serial support in your browser. These days that even works in Firefox.
 No real option on mobile though.
 
-"Download backup" saves every file on the badge as a .zip laid out as on its storage: `settings.cbor` (`settings.json` up to v0.7, which newer firmware ignores), `default.gif`, `default.png`, `default.lua`, `gif/`, `png/`, `lua/`, `py/` and anything else there is (hidden temporary files are left out). "Restore backup" writes such a .zip back, for example after the storage was erased. Files on the badge with other names are kept but you might want to delete old unused files to save storage.
+"Download backup" saves every file on the badge as a .zip laid out as on its storage: `settings.cbor` (`settings.json` up to v0.7, which newer firmware ignores), `gif/`, `png/`, `lua/`, `py/` and anything else there is (hidden temporary files are left out). "Restore backup" writes such a .zip back, for example after the storage was erased. Files on the badge with other names are kept but you might want to delete old unused files to save storage.
 
-A zip of the unpacked backup folder created on your computer also restores, there is nothing special about the zip archive. Restart the badge afterwards to load restored settings. Firmware older than v0.7 can only back up and restore the files named above in the root and in the `gif` and `png` folders.
+A zip of the unpacked backup folder created on your computer also restores, there is nothing special about the zip archive. Restart the badge afterwards to load restored settings. Firmware older than v0.7 can only back up and restore the settings, `default.gif`, `default.png` and `default.lua` in the root, and the `gif` and `png` folders.
 
 "Erase storage" formats the whole storage, settings included, as on a new badge. It offers to save a backup first. The badge restarts, erases the storage while starting and comes back with default settings. Needs firmware v0.7+, and is refused while a firmware update is still on trial.
 
@@ -40,7 +40,7 @@ To run it locally: `python -m http.server -d web 8000` and open http://localhost
 
 Lua scripts
 ----------------
-Firmware v0.7 and newer runs LED animations written in Lua. Scripts are plain `.lua` text files of up to 12 KB, kept in the `lua` folder (write and upload them in the web UI's Code tab) or as `default.lua`. A minimal script:
+Firmware v0.7 and newer runs LED animations written in Lua. Scripts are plain `.lua` text files of up to 12 KB, kept in the `lua` folder (write and upload them in the web UI's Code tab). A minimal script:
 
 ```lua
 function frame(t)              -- called 50 times a second, t is in seconds
@@ -122,7 +122,7 @@ Hold bottom right / bottom left: brighter / darker, slowly, until you let go (fi
 
 Top right / top left: buttons for the script that is running, see `input()` in [docs/LUA.md](docs/LUA.md) and [docs/PYTHON.md](docs/PYTHON.md). Scripts that don't use them ignore them.
 
-The badge starts with its one default file: the file `settings.cbor` names (`default_file`, a path such as `png/cat.png`). Without one, or when that file is gone, it starts with the first file it has, in the order above. Files in the root, like default.png from older firmware, are not shown any more. Renaming or deleting the file through the web UI keeps the setting pointing at it or clears it.
+The badge starts with its default file, which can be a picture, a GIF or a script. There is only one, and `settings.cbor` names it (`default_file`, a path such as `png/cat.png`). Without one, or when that file is gone, it starts with the first file it has, in the order above. Files in the root, like default.png from older firmware, are not shown any more. Renaming or deleting the file through the web UI keeps the setting pointing at it or clears it.
 
 Hold the bottom two for 3 seconds: the file that is showing becomes the default. The LEDs flash white to confirm. "Make default" in the web UI's Media tab does the same.
 
@@ -132,9 +132,9 @@ Hold all four for 10 seconds: restart into USB recovery (firmware newer than v0.
 
 Live drawings and pictures from the iPixel app are saved as png/ipixel.png, GIFs as gif/ipixel.gif, and become the default. Firmware up to v0.6 kept drawings in default.dat, the first start on newer firmware converts that file.
 
-Updating from v0.9 or older: the default of the mode the badge started in becomes its default file, unless that was a file in the root.
+Updating from v0.9 or older does not carry over what the badge started with, so choose its default file again.
 
-Firmware v0.7 to v0.9: the top buttons step through the modes (picture, GIF, Lua script), the bottom buttons through the files of that mode. Each mode has its own default (`default_png`, `default_gif`, `default_lua` in `settings.cbor`, else default.png and so on in the root), and the Settings tab picks the mode the badge starts in.
+Firmware v0.7 to v0.9: the top buttons step through the modes (picture, GIF, Lua script), the bottom buttons through the files of that mode. The web UI cannot choose what these versions start with.
 
 Settings
 -----------------

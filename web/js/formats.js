@@ -62,9 +62,6 @@ export const FORMATS = {
   py: scriptFormat('Python', /\.py$/i, () => (smallBoard ? 16 : 96) * 1024),
 };
 
-// default files in the root, up to v0.9
-export const DEFAULTS = ['default.gif', 'default.png', 'default.lua'];
-
 // the firmware limits the whole path to 64 bytes
 const MAX_NAME = 32;
 

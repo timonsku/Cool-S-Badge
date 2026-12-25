@@ -313,7 +313,7 @@
       <div id="settings-unsupported" class="banner" hidden>
         The firmware on this badge can only change its brightness from here.
         <button id="settings-go-firmware" type="button" class="link">Update the firmware</button>
-        to also choose what it starts with and rename it.
+        to also choose the file it starts with and rename it.
       </div>
 
       <h2>Badge</h2>
@@ -328,17 +328,6 @@
         <output id="settings-brightness-value" for="settings-brightness">–</output>
       </div>
       <p id="settings-brightness-hint" class="hint"></p>
-
-      <fieldset id="settings-boot-choices" class="choices">
-        <legend><h2>Start with</h2></legend>
-        <label><input type="radio" name="settings-boot" value="png" disabled> Picture</label>
-        <label><input type="radio" name="settings-boot" value="gif" disabled> GIF</label>
-        <label><input type="radio" name="settings-boot" value="lua" disabled> Lua script</label>
-      </fieldset>
-      <p id="settings-boot-hint" class="hint">
-        What the badge shows when it is switched on or wakes up: its default file of that kind.
-        Without one, it shows its picture.
-      </p>
 
       <h2><label for="settings-name">Bluetooth name</label></h2>
       <form id="settings-name-form" class="row">
@@ -609,8 +598,8 @@
     <form method="dialog">
       <h2 id="erase-title">Erase the badge's storage?</h2>
       <p id="erase-message">
-        Every GIF, PNG and script, the default images and the settings are deleted, and the storage is
-        formatted as on a new badge. The badge restarts to do this. Save a backup first to restore
+        Every GIF, PNG and script and the settings are deleted, and the storage is formatted
+        as on a new badge. The badge restarts to do this. Save a backup first to restore
         any of it later.
       </p>
       <div class="dialog-actions">

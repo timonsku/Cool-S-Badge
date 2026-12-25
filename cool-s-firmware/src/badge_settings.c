@@ -3,9 +3,6 @@
  *   {"brightness": 0..100, "name": tstr, "default_file": tstr, "accel": bstr,
  *    "fast_charging": bool, "charging_led": bool}
  * Unknown keys are skipped and missing ones keep their default.
- *
- * Up to v0.9 the file had "boot" (start mode) and "default_png", "default_gif",
- * "default_lua" instead of default_file. These are converted when loading.
  */
 
 #include <errno.h>
@@ -32,9 +29,6 @@ LOG_MODULE_REGISTER(badge_settings);
 
 BUILD_ASSERT(sizeof(MEDIA_ROOT "/") - 1 + BADGE_PATH_MAX < MEDIA_PATH_MAX,
 	     "a default file's full path has to fit MEDIA_PATH_MAX");
-
-/* modes up to v0.9, in their "boot" order */
-static const char *const legacy_dirs[] = {"png", "gif", "lua"};
 
 static struct badge_settings settings = {
 	.brightness = DEFAULT_BRIGHTNESS,
@@ -142,8 +136,6 @@ static int load_cbor(void)
 	uint32_t brightness = settings.brightness;
 	struct zcbor_string name = { 0 };
 	struct zcbor_string file = { 0 };
-	struct zcbor_string boot = { 0 };
-	struct zcbor_string legacy[ARRAY_SIZE(legacy_dirs)] = { 0 };
 	struct zcbor_string accel = { 0 };
 	bool fast_charging = settings.fast_charging;
 	bool charging_led = settings.charging_led;
@@ -158,11 +150,6 @@ static int load_cbor(void)
 		ZCBOR_MAP_DECODE_KEY_DECODER("brightness", zcbor_uint32_decode, &brightness),
 		ZCBOR_MAP_DECODE_KEY_DECODER("name", zcbor_tstr_decode, &name),
 		ZCBOR_MAP_DECODE_KEY_DECODER("default_file", zcbor_tstr_decode, &file),
-		ZCBOR_MAP_DECODE_KEY_DECODER("boot", zcbor_tstr_decode, &boot),
-		/* in legacy_dirs order */
-		ZCBOR_MAP_DECODE_KEY_DECODER("default_png", zcbor_tstr_decode, &legacy[0]),
-		ZCBOR_MAP_DECODE_KEY_DECODER("default_gif", zcbor_tstr_decode, &legacy[1]),
-		ZCBOR_MAP_DECODE_KEY_DECODER("default_lua", zcbor_tstr_decode, &legacy[2]),
 		ZCBOR_MAP_DECODE_KEY_DECODER("accel", zcbor_bstr_decode, &accel),
 		ZCBOR_MAP_DECODE_KEY_DECODER("fast_charging", zcbor_bool_decode, &fast_charging),
 		ZCBOR_MAP_DECODE_KEY_DECODER("charging_led", zcbor_bool_decode, &charging_led),
@@ -176,18 +163,6 @@ static int load_cbor(void)
 	}
 	if (name.value && badge_name_valid(name.value, name.len)) {
 		copy_string(settings.name, sizeof(settings.name), name.value, name.len);
-	}
-	if (!file.value) {
-		/* convert settings from v0.9 or older */
-		for (size_t i = 0; i < ARRAY_SIZE(legacy_dirs); i++) {
-			if (boot.len == strlen(legacy_dirs[i]) &&
-			    memcmp(boot.value, legacy_dirs[i], boot.len) == 0) {
-				file = legacy[i];
-			}
-		}
-		if (!boot.value) {
-			file = legacy[0];
-		}
 	}
 	if (file.value && badge_path_valid(file.value, file.len)) {
 		copy_string(settings.default_file, sizeof(settings.default_file), file.value, file.len);

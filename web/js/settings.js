@@ -92,9 +92,6 @@ function show() {
   const known = Boolean(settings);
   const brightness = known ? settings.brightness : legacy() ? LEGACY_BRIGHTNESS : null;
   if (brightness !== null && !brightnessSending) $('#settings-brightness').value = brightness;
-  for (const radio of document.querySelectorAll('input[name="settings-boot"]')) {
-    radio.checked = known && radio.value === settings.boot;
-  }
   $('#settings-name').value = known ? settings.name : '';
   $('#settings-name').placeholder = known ? settings.default : '';
   $('#settings-name').maxLength = nameMax();
@@ -149,14 +146,6 @@ function update() {
     ? 'This firmware cannot report its brightness, so the slider starts at the default.'
     : 'The badge changes right away and saves the brightness a few seconds after you stop.';
 
-  for (const radio of document.querySelectorAll('input[name="settings-boot"]')) {
-    radio.disabled = !known || !app.ready || app.busy;
-  }
-  // v0.10+ has a default file instead of a start mode
-  const noBoot = known && !('boot' in settings);
-  $('#settings-boot-choices').hidden = noBoot;
-  $('#settings-boot-hint').hidden = noBoot;
-
   const hasAccel = known && Boolean(settings.accel);
   $('#settings-motion').hidden = !hasAccel;
   if (hasAccel) {
@@ -204,19 +193,6 @@ export function setupSettings() {
     brightnessWanted = Number(slider.value);
     sendBrightness();
   });
-
-  for (const radio of document.querySelectorAll('input[name="settings-boot"]')) {
-    radio.addEventListener('change', async () => {
-      if (!radio.checked) return;
-      const before = settings.boot;
-      await app.run(async () => {
-        await app.badge.setSettings({ boot: radio.value });
-        settings.boot = radio.value;
-      });
-      // restore the previous choice if it failed
-      if (settings && settings.boot === before) show();
-    });
-  }
 
   for (const [field, id] of Object.entries(CHARGING)) {
     $(id).addEventListener('change', async ({ target }) => {
