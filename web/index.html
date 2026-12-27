@@ -42,7 +42,13 @@
   </div>
 
   <main>
-    <p id="browser-warning" class="banner" hidden></p>
+    <p id="browser-warning" class="banner" hidden>
+      This browser has no Web Bluetooth. Use Chrome or Edge on Windows, macOS, Android or ChromeOS. On Linux, enable it in
+      chrome://flags. On iPhone and iPad, install the free
+      <a href="https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055" target="_blank" rel="noopener noreferrer">Bluefy browser from the App Store</a>
+      and open this page in it.
+    </p>
+    <script src="js/browser-warning.js"></script>
     <noscript><p class="banner">This page needs JavaScript.</p></noscript>
     <!-- a newer firmware release is available -->
     <div id="fw-available" class="banner info fw-available" role="status" hidden>

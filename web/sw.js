@@ -49,7 +49,8 @@ async function fromNetwork(event) {
   const { request } = event;
   const cache = await caches.open(CACHE);
   try {
-    const response = await fetch(request);
+    // asks for changes every time, a mix of old and new files would not run
+    const response = await fetch(request, { cache: 'no-cache' });
     if (response.ok) {
       await cache.put(request, response.clone());
       // update the cached release in the background

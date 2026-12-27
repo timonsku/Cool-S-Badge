@@ -258,8 +258,8 @@ async function checkBrowser() {
   if (!window.isSecureContext) {
     problem = 'Bluetooth needs a secure page. Open this site over HTTPS or from localhost.';
   } else if (!navigator.bluetooth) {
-    problem = 'This browser has no Web Bluetooth. Use Chrome or Edge on Windows, macOS, Android or ChromeOS. ' +
-      'On Linux, enable it in chrome://flags. On iPhone and iPad, use a Web Bluetooth browser such as Bluefy.';
+    // index.html shows the warning
+    return;
   } else if ((await navigator.bluetooth.getAvailability?.()) === false) {
     problem = 'Bluetooth is switched off or not available on this device.';
   }
