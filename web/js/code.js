@@ -12,9 +12,9 @@ const STORAGE_KEY = 'cool-s-script';
 const SETTLE_MS = 1500;
 const POLL_MS = 3000;
 
-// whether the badge can run an example
-const canRun = (needs = {}) => (!needs.accel || (app.ready && app.soc === 'nrf54lm20a')) &&
-  (!needs.chaosComm || (app.ready && hasChaosComm()));
+// whether the badge can run an example, all are offered without one
+const canRun = (needs = {}) => !app.ready ||
+  ((!needs.accel || app.soc === 'nrf54lm20a') && (!needs.chaosComm || hasChaosComm()));
 
 // key of LANGUAGES, also the script's folder and extension
 let language = 'lua';
