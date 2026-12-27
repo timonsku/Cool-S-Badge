@@ -28,6 +28,7 @@
 #endif
 #include <zephyr/logging/log.h>
 
+#include "chaos_comm.h"
 #include "update_approval.h"
 #include "update_trial.h"
 
@@ -161,9 +162,11 @@ static bool ask_for_presses(void)
 /* the requester is gone, so stop waiting */
 static void cancel_on_disconnect(struct bt_conn *conn, uint8_t reason)
 {
-	ARG_UNUSED(conn);
 	ARG_UNUSED(reason);
 
+	if (IS_ENABLED(CONFIG_BADGE_CHAOS_COMM) && chaos_comm_owns(conn)) {
+		return;
+	}
 	if (update_approval_waiting()) {
 		k_sem_give(&answered);
 	}

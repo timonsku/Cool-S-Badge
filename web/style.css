@@ -384,8 +384,8 @@ dialog p { overflow-wrap: anywhere; }
 .studio-tools h2 { margin-top: 20px; }
 .studio-tools h2:first-child { margin-top: 0; }
 .live-switch { margin-left: 0; font-weight: 600; }
-.live-switch input:disabled, .charging-settings input:disabled { opacity: .4; cursor: not-allowed; }
-.charging-settings .switch { width: fit-content; margin: 12px 0 0; font-weight: 600; }
+.live-switch input:disabled, .switch-settings input:disabled { opacity: .4; cursor: not-allowed; }
+.switch-settings .switch { width: fit-content; margin: 12px 0 0; font-weight: 600; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
 .danger { border-color: var(--bad); color: var(--bad); }
 
@@ -632,6 +632,12 @@ dialog p { overflow-wrap: anywhere; }
 .slider { display: flex; align-items: center; gap: 12px; max-width: 480px; }
 .slider input { flex: 1; min-width: 0; height: 40px; accent-color: var(--ink); }
 .slider output { min-width: 4.5ch; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.switch-settings h3 { margin: 16px 0 0; font-size: 16px; }
+.blocked-scripts { list-style: none; max-width: 480px; margin: 8px 0 12px; padding: 0; }
+.blocked-scripts li { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.blocked-scripts .blocked-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.blocked-scripts .blocked-hash { color: var(--muted); }
+#settings-block { margin-bottom: 20px; }
 .name-field { flex: 1 1 260px; flex-wrap: nowrap; gap: 0; max-width: 360px; }
 .name-prefix {
   align-self: stretch; display: flex; align-items: center; padding: 0 8px;

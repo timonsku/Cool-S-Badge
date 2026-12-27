@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "accel.h"
+#include "script.h"
 
 #define SETTINGS_PATH "/lfs1/settings.cbor"
 
@@ -16,6 +17,10 @@
 #define BADGE_NAME_MAX 18
 /* relative to MEDIA_ROOT, has to fit MEDIA_PATH_MAX together with it */
 #define BADGE_PATH_MAX 57
+/* of a file in the py folder */
+#define SCRIPT_NAME_MAX (BADGE_PATH_MAX - 3)
+
+#define BLOCKED_SCRIPTS_MAX 10
 
 struct badge_settings {
 	uint8_t brightness; /* percent */
@@ -27,6 +32,14 @@ struct badge_settings {
 	/* rev2 only */
 	bool fast_charging;
 	bool charging_led;
+	/* not on two-slot rev1 */
+	bool chaos_comm;
+	bool receive_scripts;
+};
+
+struct blocked_script {
+	char name[SCRIPT_NAME_MAX + 1];
+	uint8_t hash[SCRIPT_HASH_LEN]; /* SHA-256 of the file */
 };
 
 /* Call once storage is mounted */
@@ -64,6 +77,29 @@ int badge_settings_set_accel(const uint8_t *values, size_t len);
 /* Return -ENOTSUP on rev1 */
 int badge_settings_set_fast_charging(bool fast);
 int badge_settings_set_charging_led(bool on);
+
+/* Cool Chaos Communication, see chaos_comm.h */
+bool badge_settings_chaos_comm(void);
+/* Returns -ENOTSUP on two-slot rev1 */
+int badge_settings_set_chaos_comm(bool on);
+
+/* Whether to take scripts from nearby badges, see script_share.h */
+bool badge_settings_receive_scripts(void);
+int badge_settings_set_receive_scripts(bool on);
+
+/* A file name without a path */
+bool badge_script_name_valid(const char *name, size_t len);
+
+/*
+ * The scripts never taken from other badges, only the hash counts. A new one
+ * replaces the oldest if there are BLOCKED_SCRIPTS_MAX.
+ */
+bool badge_settings_script_blocked(const uint8_t *hash);
+int badge_settings_block_script(const char *name, size_t len, const uint8_t *hash);
+/* Returns -ENOENT if it is not blocked */
+int badge_settings_unblock_script(const uint8_t *hash);
+/* False after the last one */
+bool badge_settings_blocked_script(size_t index, struct blocked_script *out);
 
 /* "" for none */
 void badge_settings_default(char *out, size_t len);

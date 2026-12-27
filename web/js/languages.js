@@ -38,7 +38,7 @@ function frame(t)
   end
 end
 `,
-  // files in web/examples, accelerometer examples are only shown for rev2
+  // files in web/examples, only shown for badges that have what they need
   examples: [
     ['rainbow.lua', 'Rainbow along the chain'],
     ['buttons.lua', 'Buttons Hello World'],
@@ -62,9 +62,9 @@ const py = {
   indent: '    ',
   keywords: words('False None True and as assert async await break class continue def del elif else except ' +
     'finally for from global if import in is lambda nonlocal not or pass raise return try while with yield'),
-  builtins: words('led rgb hsv mix dim split sleep now millis wave tri clamp lerp accel sound frame input motion ' +
-    'fps math random time machine print len range enumerate zip map filter sorted reversed sum min max abs round ' +
-    'divmod pow int float str bool bytes bytearray list dict set tuple isinstance type hasattr getattr setattr ' +
+  builtins: words('led rgb hsv mix dim split sleep now millis wave tri clamp lerp accel sound badges share ' +
+    'frame input motion nearby receive fps math random time machine print len range enumerate zip map filter sorted reversed ' +
+    'sum min max abs round divmod pow int float str bool bytes bytearray list dict set tuple isinstance type hasattr getattr setattr ' +
     `any all iter next chr ord hex bin repr super self Exception ${COLORS}`),
   token: tokens(
     /(?<comment>#[^\n]*)/,
@@ -94,6 +94,11 @@ def frame(t):
     ['scan.py', 'Bar sweeping up and down'],
     ['fire.py', 'Fire'],
     ['snake.py', 'Snake, top buttons set its speed'],
+    ['cool_chaos.py', 'Cool Chaos, pulses with nearby badges', { chaosComm: true }],
+    ['proximity.py', 'One LED for each badge nearby', { chaosComm: true }],
+    ['boop.py', 'Rainbow, a top button boops nearby badges', { chaosComm: true }],
+    ['color_throw.py', 'Throw colours at nearby badges', { chaosComm: true }],
+    ['pass_it_on.py', 'Comet that you pass on to nearby badges', { chaosComm: true }],
     ['tilt_rainbow.py', 'Rainbow that rolls as you tilt', { accel: true }],
     ['taps.py', 'Taps, turns, jolts and falls', { accel: true }],
     ['sound.py', 'Sound meter, felt through the accelerometer', { accel: true }],

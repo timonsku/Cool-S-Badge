@@ -5,13 +5,16 @@ import { $, el, notify, confirmDialog } from './dom.js';
 import { FORMATS, deviceName, formatBytes } from './formats.js';
 import { LANGUAGES } from './languages.js';
 import { uploadFiles, filesOn, canUpload, whyUnsupported } from './media.js';
+import { hasChaosComm } from './settings.js';
 
 const STORAGE_KEY = 'cool-s-script';
 // time for a script to fail before checking its status
 const SETTLE_MS = 1500;
 const POLL_MS = 3000;
 
-const hasAccel = () => app.ready && app.soc === 'nrf54lm20a';
+// whether the badge can run an example
+const canRun = (needs = {}) => (!needs.accel || (app.ready && app.soc === 'nrf54lm20a')) &&
+  (!needs.chaosComm || (app.ready && hasChaosComm()));
 
 // key of LANGUAGES, also the script's folder and extension
 let language = 'lua';
@@ -216,7 +219,7 @@ function fillOpenMenu() {
     ...languages.map((key) => el('option', { value: `new:${key}`, textContent: `New ${FORMATS[key].label} script` })),
     el('option', { value: 'file:', textContent: 'File on this computer…' }),
     ...languages.map((key) => el('optgroup', { label: `${FORMATS[key].label} examples` },
-      ...LANGUAGES[key].examples.filter(([, , needs]) => !needs?.accel || hasAccel())
+      ...LANGUAGES[key].examples.filter(([, , needs]) => canRun(needs))
         .map(([file, label]) => el('option', { value: `example:${key}/${file}`, textContent: label })))),
   ];
   const badgeFiles = languages.flatMap((key) => (filesOn(key) ?? []).map((file) => `${key}/${file.name}`));

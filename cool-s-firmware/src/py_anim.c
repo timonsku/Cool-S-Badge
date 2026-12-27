@@ -10,6 +10,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/random/random.h>
+#include <zephyr/sys/byteorder.h>
 
 #include <py/bc.h>
 #include <py/compile.h>
@@ -22,6 +23,10 @@
 #include <py/runtime.h>
 #include <shared/runtime/gchelper.h>
 
+#include "chaos_comm.h"
+#include "preview.h"
+#include "script_share.h"
+
 LOG_MODULE_REGISTER(py_anim, LOG_LEVEL_INF);
 
 /* has to match web/js/formats.js */
@@ -31,8 +36,12 @@ LOG_MODULE_REGISTER(py_anim, LOG_LEVEL_INF);
 #define SCRIPT_MAX_SIZE (16 * 1024)
 #endif
 
-/* prevents nested input() and motion() calls */
-static bool in_input;
+/* prevents nested callbacks like input() */
+static bool in_callback;
+/* what the script's nearby() was last called with */
+static int badges_nearby;
+static int closest_proximity;
+static bool badges_used; /* the script has called badges() */
 
 /* ---- for MicroPython ---- */
 
@@ -151,6 +160,14 @@ static mp_obj_t get_global(qstr name)
 	return elem ? elem->value : MP_OBJ_NULL;
 }
 
+/* A global function of the script, MP_OBJ_NULL if there is none */
+static mp_obj_t get_callback(qstr name)
+{
+	mp_obj_t obj = get_global(name);
+
+	return obj != MP_OBJ_NULL && mp_obj_is_callable(obj) ? obj : MP_OBJ_NULL;
+}
+
 /* Leaves out the last arguments if the function does not take them */
 static void call(mp_obj_t fun, size_t n_args, const mp_obj_t *args)
 {
@@ -170,19 +187,72 @@ static mp_obj_t str_or_none(const char *str)
 	return str ? MP_OBJ_NEW_QSTR(qstr_from_str(str)) : mp_const_none;
 }
 
-/* Calls the script's input() or motion() for each waiting event */
+static void callback(mp_obj_t fun, size_t n_args, const mp_obj_t *args)
+{
+	nlr_buf_t nlr;
+
+	/* the script may catch the exception, so always reset in_callback */
+	in_callback = true;
+	if (nlr_push(&nlr) == 0) {
+		call(fun, n_args, args);
+		nlr_pop();
+		in_callback = false;
+	} else {
+		in_callback = false;
+		nlr_jump(nlr.ret_val);
+	}
+	check_stop();
+}
+
+static mp_obj_t new_badge(const bt_addr_le_t *addr);
+
+/* Calls the script's nearby() for changes, and receive() for one message */
+static void dispatch_chaos_comm(void)
+{
+	struct chaos_message message;
+	mp_obj_t nearby = get_callback(MP_QSTR_nearby);
+	mp_obj_t receive = get_callback(MP_QSTR_receive);
+
+	chaos_comm_listen(nearby != MP_OBJ_NULL || badges_used, receive != MP_OBJ_NULL);
+	int proximity;
+	int count = chaos_comm_nearby(&proximity);
+
+	if (nearby != MP_OBJ_NULL &&
+	    (count != badges_nearby ||
+	     (proximity != closest_proximity && accepted_args(nearby, 2) == 2))) {
+		badges_nearby = count;
+		closest_proximity = proximity;
+		mp_obj_t args[] = {
+			MP_OBJ_NEW_SMALL_INT(count),
+			mp_obj_new_float(proximity / 100.0f),
+		};
+
+		callback(nearby, ARRAY_SIZE(args), args);
+	}
+	if (receive != MP_OBJ_NULL && chaos_comm_receive(&message)) {
+		/* the next one after a look at the time, so that many cannot stop the animation */
+		script_wake();
+		mp_obj_t args[] = {
+			mp_obj_new_bytes(message.data, message.len),
+			new_badge(&message.sender),
+		};
+
+		callback(receive, ARRAY_SIZE(args), args);
+	}
+}
+
+/* Calls the script's functions for all that happened */
 static void dispatch_events(void)
 {
 	struct script_event event;
 
-	if (in_input) {
+	if (in_callback) {
 		return;
 	}
 	while (script_next_event(&event)) {
 		mp_obj_t fun = get_global(event.motion ? MP_QSTR_motion : MP_QSTR_input);
 		mp_obj_t args[3] = {str_or_none(event.name)};
 		size_t n_args = 2;
-		nlr_buf_t nlr;
 
 		if (fun == MP_OBJ_NULL) {
 			continue;
@@ -194,18 +264,10 @@ static void dispatch_events(void)
 			args[2] = mp_obj_new_float(event.seconds);
 			n_args = 3;
 		}
-
-		/* the script may catch the exception, so always reset in_input */
-		in_input = true;
-		if (nlr_push(&nlr) == 0) {
-			call(fun, n_args, args);
-			nlr_pop();
-			in_input = false;
-		} else {
-			in_input = false;
-			nlr_jump(nlr.ret_val);
-		}
-		check_stop();
+		callback(fun, n_args, args);
+	}
+	if (IS_ENABLED(CONFIG_BADGE_CHAOS_COMM)) {
+		dispatch_chaos_comm();
 	}
 }
 
@@ -360,6 +422,134 @@ static mp_obj_t py_sound(void)
 	return script_sound(&mg) < 0 ? mp_const_none : mp_obj_new_float(mg);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(py_sound_obj, py_sound);
+
+#ifdef CONFIG_BADGE_CHAOS_COMM
+
+/* A badge nearby, or a connected app */
+typedef struct {
+	mp_obj_base_t base;
+	bt_addr_le_t addr;
+} badge_obj_t;
+
+/* badge.send(data): sends it a message, False if that is not possible now */
+static mp_obj_t badge_send(mp_obj_t self_in, mp_obj_t data_in)
+{
+	badge_obj_t *self = MP_OBJ_TO_PTR(self_in);
+	mp_buffer_info_t data;
+
+	mp_get_buffer_raise(data_in, &data, MP_BUFFER_READ);
+	if (data.len > CHAOS_DATA_MAX) {
+		mp_raise_msg_varg(&mp_type_ValueError,
+				  MP_ERROR_TEXT("message longer than %d bytes"), CHAOS_DATA_MAX);
+	}
+	return mp_obj_new_bool(chaos_comm_send(&self->addr, data.buf, data.len));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(badge_send_obj, badge_send);
+
+static const mp_rom_map_elem_t badge_locals_table[] = {
+	{MP_ROM_QSTR(MP_QSTR_send), MP_ROM_PTR(&badge_send_obj)},
+};
+static MP_DEFINE_CONST_DICT(badge_locals, badge_locals_table);
+
+/* badge.address, 6 bytes as printed, and badge.proximity, 0 if it is gone */
+static void badge_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest)
+{
+	badge_obj_t *self = MP_OBJ_TO_PTR(self_in);
+	uint8_t address[sizeof(self->addr.a.val)];
+
+	if (dest[0] != MP_OBJ_NULL) {
+		return;
+	}
+	if (attr == MP_QSTR_address) {
+		sys_memcpy_swap(address, self->addr.a.val, sizeof(address));
+		dest[0] = mp_obj_new_bytes(address, sizeof(address));
+	} else if (attr == MP_QSTR_proximity) {
+		dest[0] = mp_obj_new_float(chaos_comm_proximity(&self->addr) / 100.0f);
+	} else {
+		dest[1] = MP_OBJ_SENTINEL;
+	}
+}
+
+static void badge_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t kind)
+{
+	const uint8_t *val = ((badge_obj_t *)MP_OBJ_TO_PTR(self_in))->addr.a.val;
+
+	ARG_UNUSED(kind);
+	mp_printf(print, "<badge %02X:%02X:%02X:%02X:%02X:%02X>", val[5], val[4], val[3], val[2],
+		  val[1], val[0]);
+}
+
+/* the same badge is equal, also as the key of a dictionary */
+static mp_obj_t badge_unary_op(mp_unary_op_t op, mp_obj_t self_in)
+{
+	badge_obj_t *self = MP_OBJ_TO_PTR(self_in);
+
+	return op == MP_UNARY_OP_HASH ? MP_OBJ_NEW_SMALL_INT(sys_get_le24(self->addr.a.val))
+				      : MP_OBJ_NULL;
+}
+
+static mp_obj_t badge_binary_op(mp_binary_op_t op, mp_obj_t lhs, mp_obj_t rhs)
+{
+	badge_obj_t *a = MP_OBJ_TO_PTR(lhs);
+	badge_obj_t *b = MP_OBJ_TO_PTR(rhs);
+
+	return op == MP_BINARY_OP_EQUAL && mp_obj_get_type(rhs) == a->base.type
+		       ? mp_obj_new_bool(bt_addr_le_eq(&a->addr, &b->addr)) : MP_OBJ_NULL;
+}
+
+static MP_DEFINE_CONST_OBJ_TYPE(badge_type, MP_QSTR_badge, MP_TYPE_FLAG_NONE, print, badge_print,
+				attr, badge_attr, unary_op, badge_unary_op, binary_op,
+				badge_binary_op, locals_dict, &badge_locals);
+
+static mp_obj_t new_badge(const bt_addr_le_t *addr)
+{
+	badge_obj_t *badge = mp_obj_malloc(badge_obj_t, &badge_type);
+
+	badge->addr = *addr;
+	return MP_OBJ_FROM_PTR(badge);
+}
+
+/* badges(): list of the badges nearby, closest first. The first call starts looking for them. */
+static mp_obj_t py_badges(void)
+{
+	struct chaos_badge *found = m_new(struct chaos_badge, CHAOS_BADGES_MAX);
+	mp_obj_t list = mp_obj_new_list(0, NULL);
+
+	badges_used = true;
+	for (size_t left = chaos_comm_badges(found, CHAOS_BADGES_MAX); left > 0; left--) {
+		size_t closest = 0;
+
+		for (size_t i = 1; i < left; i++) {
+			if (found[i].proximity > found[closest].proximity) {
+				closest = i;
+			}
+		}
+		mp_obj_list_append(list, new_badge(&found[closest].addr));
+		found[closest] = found[left - 1];
+	}
+	m_del(struct chaos_badge, found, CHAOS_BADGES_MAX);
+	return list;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(py_badges_obj, py_badges);
+
+/* share(): sends this script to all badges nearby, False if switched off or still sending */
+static mp_obj_t py_share(void)
+{
+	int rc = script_share_start();
+
+	if (rc == -EFBIG) {
+		mp_raise_msg_varg(&mp_type_ValueError,
+				  MP_ERROR_TEXT("script longer than %d bytes"), PREVIEW_MAX);
+	}
+	if (rc == -ESTALE || rc == -ENOENT) {
+		mp_raise_msg(&mp_type_RuntimeError,
+			     MP_ERROR_TEXT("the script's file has changed"));
+	}
+	return mp_obj_new_bool(rc == 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(py_share_obj, py_share);
+
+#endif
 
 /* ---- the led object ---- */
 
@@ -520,6 +710,10 @@ static const mp_rom_map_elem_t global_funcs[] = {
 	{MP_ROM_QSTR(MP_QSTR_lerp), MP_ROM_PTR(&py_lerp_obj)},
 	{MP_ROM_QSTR(MP_QSTR_accel), MP_ROM_PTR(&py_accel_obj)},
 	{MP_ROM_QSTR(MP_QSTR_sound), MP_ROM_PTR(&py_sound_obj)},
+#ifdef CONFIG_BADGE_CHAOS_COMM
+	{MP_ROM_QSTR(MP_QSTR_badges), MP_ROM_PTR(&py_badges_obj)},
+	{MP_ROM_QSTR(MP_QSTR_share), MP_ROM_PTR(&py_share_obj)},
+#endif
 };
 
 static void add_globals(void)
@@ -548,6 +742,9 @@ static void add_globals(void)
 static struct {
 	struct fs_file_t file;
 	bool open;
+	/* the rest of a script in memory */
+	const uint8_t *data;
+	size_t data_len;
 	uint8_t buf[256];
 	size_t pos;
 	size_t len;
@@ -566,7 +763,16 @@ static mp_uint_t source_readbyte(void *data)
 {
 	ARG_UNUSED(data);
 	if (source.pos == source.len) {
-		ssize_t got = source.open ? fs_read(&source.file, source.buf, sizeof(source.buf)) : 0;
+		ssize_t got = 0;
+
+		if (source.open) {
+			got = fs_read(&source.file, source.buf, sizeof(source.buf));
+		} else if (source.data) {
+			got = MIN(source.data_len, sizeof(source.buf));
+			memcpy(source.buf, source.data, got);
+			source.data += got;
+			source.data_len -= got;
+		}
 
 		if (got < 0) {
 			mp_raise_OSError(-got);
@@ -576,13 +782,13 @@ static mp_uint_t source_readbyte(void *data)
 		if (got == 0) {
 			return MP_READER_EOF;
 		}
+		script_hash_add(source.buf, got);
 	}
 	return source.buf[source.pos++];
 }
 
-static mp_obj_t compile_script(const char *path)
+static void open_file(const char *path)
 {
-	const char *base = strrchr(path, '/');
 	size_t size;
 	int rc = script_read(path, NULL, SCRIPT_MAX_SIZE, &size);
 
@@ -600,12 +806,25 @@ static mp_obj_t compile_script(const char *path)
 		mp_raise_OSError(-rc);
 	}
 	source.open = true;
+}
+
+static mp_obj_t compile_script(const char *path)
+{
+	const char *base = strrchr(path, '/');
+
+	source.data = script_data(&source.data_len);
 	source.pos = source.len = 0;
+	if (!source.data) {
+		open_file(path);
+	}
+	script_hash_start();
 
 	mp_reader_t reader = {.readbyte = source_readbyte, .close = source_close};
 	mp_lexer_t *lex = mp_lexer_new(qstr_from_str(base ? base + 1 : path), reader);
 	qstr source_name = lex->source_name;
 	mp_parse_tree_t tree = mp_parse(lex, MP_PARSE_FILE_INPUT);
+
+	script_hash_finish();
 
 	return mp_compile(&tree, source_name, false);
 }
@@ -704,9 +923,14 @@ static void run(const char *path)
 	nlr_buf_t nlr;
 
 	mp_cstack_init_with_top((char *)stack->start + stack->size, stack->size);
-	gc_init(script_heap, script_heap + script_heap_size);
+	size_t data_len;
+
+	(void)script_data(&data_len);
+	gc_init(script_heap, script_heap + ROUND_DOWN(script_heap_size - data_len, 16));
 	mp_init();
-	in_input = false;
+	in_callback = false;
+	badges_used = false;
+	badges_nearby = -1;
 
 	if (nlr_push(&nlr) == 0) {
 		add_globals();
@@ -730,6 +954,9 @@ static void run(const char *path)
 	/* still open if compiling failed */
 	source_close(NULL);
 	mp_deinit();
+	if (IS_ENABLED(CONFIG_BADGE_CHAOS_COMM)) {
+		chaos_comm_script_ended();
+	}
 }
 
 const struct script_engine python_engine = {.name = "Python", .run = run};

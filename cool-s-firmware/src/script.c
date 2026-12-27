@@ -4,6 +4,7 @@
 #include <math.h>
 #include <string.h>
 
+#include <psa/crypto.h>
 #include <zephyr/kernel.h>
 #include <zephyr/fs/fs.h>
 #include <zephyr/logging/log.h>
@@ -44,6 +45,11 @@ static struct k_spinlock shown_lock;
 
 static const struct script_engine *script_engine;
 static char script_path[64];
+/* of the script in memory, 0 for a file */
+static size_t data_len;
+static psa_hash_operation_t hashing;
+static uint8_t script_hash[SCRIPT_HASH_LEN];
+static bool script_hash_valid;
 static char last_error[160];
 static int load_result;
 static int64_t started_at;
@@ -113,7 +119,77 @@ void script_loaded(int result)
 	}
 }
 
-int script_read(const char *path, char *out, size_t max, size_t *size)
+void script_hash_start(void)
+{
+	/* left over if the last script did not compile */
+	(void)psa_hash_abort(&hashing);
+	if (psa_crypto_init() == PSA_SUCCESS) {
+		(void)psa_hash_setup(&hashing, PSA_ALG_SHA_256);
+	}
+}
+
+void script_hash_add(const void *data, size_t len)
+{
+	(void)psa_hash_update(&hashing, data, len);
+}
+
+void script_hash_finish(void)
+{
+	uint8_t hash[SCRIPT_HASH_LEN];
+	size_t len;
+
+	if (psa_hash_finish(&hashing, hash, sizeof(hash), &len) != PSA_SUCCESS) {
+		return;
+	}
+	k_spinlock_key_t key = k_spin_lock(&shown_lock);
+	memcpy(script_hash, hash, sizeof(script_hash));
+	script_hash_valid = true;
+	k_spin_unlock(&shown_lock, key);
+}
+
+bool script_is(const uint8_t *hash)
+{
+	k_spinlock_key_t key = k_spin_lock(&shown_lock);
+	bool same = script_hash_valid && memcmp(script_hash, hash, sizeof(script_hash)) == 0;
+	k_spin_unlock(&shown_lock, key);
+	return same;
+}
+
+const uint8_t *script_data(size_t *len)
+{
+	*len = data_len;
+	return data_len ? &script_heap[HEAP_SIZE - data_len] : NULL;
+}
+
+void script_saved(const char *path)
+{
+	k_spinlock_key_t key = k_spin_lock(&shown_lock);
+	strncpy(script_path, path, sizeof(script_path) - 1);
+	k_spin_unlock(&shown_lock, key);
+}
+
+int script_copy(uint8_t *out, size_t max, size_t *len, char *name, size_t name_size)
+{
+	char path[sizeof(script_path)];
+	const uint8_t *data = script_data(len);
+	k_spinlock_key_t key = k_spin_lock(&shown_lock);
+	strcpy(path, script_path);
+	k_spin_unlock(&shown_lock, key);
+	const char *slash = strrchr(path, '/');
+
+	strncpy(name, slash ? slash + 1 : path, name_size - 1);
+	name[name_size - 1] = '\0';
+	if (!data) {
+		return script_read(path, out, max, len);
+	}
+	if (*len > max) {
+		return -EFBIG;
+	}
+	memcpy(out, data, *len);
+	return 0;
+}
+
+int script_read(const char *path, void *out, size_t max, size_t *size)
 {
 	struct fs_dirent info;
 	struct fs_file_t file;
@@ -356,6 +432,11 @@ static void thread_main(void *p1, void *p2, void *p3)
 	}
 }
 
+void script_wake(void)
+{
+	k_sem_give(&wake_sem);
+}
+
 void script_input(enum script_button button, bool pressed)
 {
 	struct input_event_msg msg = {.at = k_uptime_get_32(), .button = button, .pressed = pressed};
@@ -374,8 +455,16 @@ void script_motion(enum accel_event event, uint8_t detail)
 	}
 }
 
+static void forget_hash(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&shown_lock);
+	script_hash_valid = false;
+	k_spin_unlock(&shown_lock, key);
+}
+
 void script_stop(void)
 {
+	forget_hash();
 	if (!atomic_get(&running)) {
 		return;
 	}
@@ -384,9 +473,12 @@ void script_stop(void)
 	if (k_sem_take(&idle_sem, STOP_TIMEOUT) != 0) {
 		LOG_ERR("%s does not stop", script_path);
 	}
+	/* in case it had only just compiled */
+	forget_hash();
 }
 
-int script_start(const struct script_engine *engine, const char *path)
+static int start(const struct script_engine *engine, const char *path, const uint8_t *data,
+		 size_t len)
 {
 	static bool thread_started;
 
@@ -405,6 +497,10 @@ int script_start(const struct script_engine *engine, const char *path)
 	}
 
 	script_engine = engine;
+	data_len = len;
+	if (len) {
+		memcpy(&script_heap[HEAP_SIZE - len], data, len);
+	}
 	k_spinlock_key_t key = k_spin_lock(&shown_lock);
 	strcpy(script_path, path);
 	shown_fresh = false;
@@ -440,6 +536,18 @@ int script_start(const struct script_engine *engine, const char *path)
 	}
 	return load_result;
 }
+
+int script_start(const struct script_engine *engine, const char *path)
+{
+	return start(engine, path, NULL, 0);
+}
+
+#ifdef CONFIG_BADGE_PYTHON
+int script_start_data(const char *name, const uint8_t *data, size_t len)
+{
+	return start(&python_engine, name, data, len);
+}
+#endif
 
 bool script_status(char *path, size_t path_len, char *error, size_t error_len)
 {

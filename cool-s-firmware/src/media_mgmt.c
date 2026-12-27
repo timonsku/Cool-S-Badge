@@ -19,19 +19,26 @@
  *                                     unless it failed
  *  10 write  {}                   {}  restart and erase all storage, settings included
  *  11 read   {}                   {brightness, name, default, max, default_file, path_max,
- *                                     accel?, accel_rate?, fast_charging?, charging_led?}
- *  12 write  {brightness?, name?, default_file?, accel?, fast_charging?, charging_led?}  {}
- *                                     any of them, see badge_settings.h
+ *                                     accel?, accel_rate?, fast_charging?, charging_led?,
+ *                                     chaos_comm?, receive_scripts?}
+ *  12 write  {brightness?, name?, default_file?, accel?, fast_charging?, charging_led?,
+ *             chaos_comm?, receive_scripts?}
+ *                                 {}  any of them, see badge_settings.h
  *  13 read   {}                   {usb, mv?, percent?}  the battery, see battery.h; mv and
  *                                     percent only off USB, once there is a reading
  *  14 write  {path}               {}  create a folder
  *  15 write  {path}               {}  delete a file, or a folder once it is empty
  *  16 write  {from, to}           {}  rename or move a file or folder; to must not exist
+ *  17 read   {skip}               {scripts: [name, hash, ...], next?}  the blocked scripts
+ *  18 write  {name, hash}         {}  block a script, replaces the oldest one if there are 10
+ *  19 write  {hash}               {}  unblock it
  *
  * brightness is in percent, name is the Bluetooth name after "LED_BLE_" and
  * accel as in accel.h. name and accel reset to their default if empty.
  * default_file is relative to the root, "" for the first file there is.
- * fast_charging and charging_led are booleans, on rev2 only.
+ * fast_charging and charging_led are booleans, on rev2 only. chaos_comm and
+ * receive_scripts are too, on rev2 and rev1's large firmware, as are 17 to 19.
+ * hash is the SHA-256 of the script as 32 bytes.
  * 6, 7 and 14 to 16 take a full path such as "/lfs1/settings.cbor". Hidden
  * files are neither listed nor accepted.
  *
@@ -508,7 +515,8 @@ static int media_preview(struct smp_streamer *ctxt)
 
 	rc = preview_receive(off, len, data.value, data.len);
 	if (rc < 0) {
-		return rc == -EFBIG ? MGMT_ERR_ENOMEM : MGMT_ERR_EINVAL;
+		return rc == -EFBIG ? MGMT_ERR_ENOMEM :
+		       rc == -EBUSY ? MGMT_ERR_EBUSY : MGMT_ERR_EINVAL;
 	}
 
 	return MGMT_RETURN_CHECK(zcbor_tstr_put_lit(zse, "off") && zcbor_uint32_put(zse, rc));
@@ -577,6 +585,10 @@ static int media_settings(struct smp_streamer *ctxt)
 	ok = ok && zcbor_tstr_put_lit(zse, "fast_charging") && zcbor_bool_put(zse, s.fast_charging) &&
 	     zcbor_tstr_put_lit(zse, "charging_led") && zcbor_bool_put(zse, s.charging_led);
 #endif
+#ifdef CONFIG_BADGE_CHAOS_COMM
+	ok = ok && zcbor_tstr_put_lit(zse, "chaos_comm") && zcbor_bool_put(zse, s.chaos_comm) &&
+	     zcbor_tstr_put_lit(zse, "receive_scripts") && zcbor_bool_put(zse, s.receive_scripts);
+#endif
 
 	return MGMT_RETURN_CHECK(ok);
 }
@@ -589,6 +601,8 @@ static int media_settings_set(struct smp_streamer *ctxt)
 	uint32_t brightness = 0;
 	bool fast_charging = false;
 	bool charging_led = false;
+	bool chaos_comm = false;
+	bool receive_scripts = false;
 	size_t decoded;
 
 	struct zcbor_map_decode_key_val fields[] = {
@@ -598,6 +612,9 @@ static int media_settings_set(struct smp_streamer *ctxt)
 		ZCBOR_MAP_DECODE_KEY_DECODER("accel", zcbor_bstr_decode, &accel),
 		ZCBOR_MAP_DECODE_KEY_DECODER("fast_charging", zcbor_bool_decode, &fast_charging),
 		ZCBOR_MAP_DECODE_KEY_DECODER("charging_led", zcbor_bool_decode, &charging_led),
+		ZCBOR_MAP_DECODE_KEY_DECODER("chaos_comm", zcbor_bool_decode, &chaos_comm),
+		ZCBOR_MAP_DECODE_KEY_DECODER("receive_scripts", zcbor_bool_decode,
+					     &receive_scripts),
 	};
 
 	if (zcbor_map_decode_bulk(ctxt->reader->zs, fields, ARRAY_SIZE(fields), &decoded)) {
@@ -613,6 +630,9 @@ static int media_settings_set(struct smp_streamer *ctxt)
 		return MGMT_ERR_ENOTSUP;
 	}
 	if ((fields[4].found || fields[5].found) && !IS_ENABLED(CONFIG_BADGE_FUEL_GAUGE)) {
+		return MGMT_ERR_ENOTSUP;
+	}
+	if ((fields[6].found || fields[7].found) && !IS_ENABLED(CONFIG_BADGE_CHAOS_COMM)) {
 		return MGMT_ERR_ENOTSUP;
 	}
 	if (fields[3].found && !badge_accel_valid(accel.value, accel.len)) {
@@ -636,6 +656,14 @@ static int media_settings_set(struct smp_streamer *ctxt)
 	if (fields[5].found) {
 		badge_settings_set_charging_led(charging_led);
 	}
+	if (fields[6].found) {
+		badge_settings_set_chaos_comm(chaos_comm);
+	}
+#ifdef CONFIG_BADGE_CHAOS_COMM
+	if (fields[7].found) {
+		badge_settings_set_receive_scripts(receive_scripts);
+	}
+#endif
 
 	return MGMT_ERR_EOK;
 }
@@ -659,6 +687,78 @@ static int media_battery(struct smp_streamer *ctxt)
 	return MGMT_RETURN_CHECK(ok);
 }
 
+#ifdef CONFIG_BADGE_CHAOS_COMM
+
+static int media_blocked(struct smp_streamer *ctxt)
+{
+	zcbor_state_t *zse = ctxt->writer->zs;
+	struct blocked_script script;
+	uint32_t skip = 0;
+	size_t decoded;
+	bool ok;
+
+	struct zcbor_map_decode_key_val fields[] = {
+		ZCBOR_MAP_DECODE_KEY_DECODER("skip", zcbor_uint32_decode, &skip),
+	};
+
+	if (zcbor_map_decode_bulk(ctxt->reader->zs, fields, ARRAY_SIZE(fields), &decoded)) {
+		return MGMT_ERR_EINVAL;
+	}
+
+	ok = zcbor_tstr_put_lit(zse, "scripts") && zcbor_list_start_encode(zse, 2 * LIST_PAGE);
+	for (size_t i = 0; ok && i < LIST_PAGE && badge_settings_blocked_script(skip + i, &script);
+	     i++) {
+		ok = zcbor_tstr_put_term(zse, script.name, sizeof(script.name)) &&
+		     zcbor_bstr_encode_ptr(zse, (const char *)script.hash, sizeof(script.hash));
+	}
+	ok = ok && zcbor_list_end_encode(zse, 2 * LIST_PAGE);
+	if (badge_settings_blocked_script(skip + LIST_PAGE, &script)) {
+		ok = ok && zcbor_tstr_put_lit(zse, "next") && zcbor_uint32_put(zse, skip + LIST_PAGE);
+	}
+
+	return MGMT_RETURN_CHECK(ok);
+}
+
+/* {name, hash}, with name NULL only {hash} */
+static bool decode_script(struct smp_streamer *ctxt, struct zcbor_string *name,
+			  struct zcbor_string *hash)
+{
+	struct zcbor_string unused = { 0 };
+	size_t decoded;
+
+	struct zcbor_map_decode_key_val fields[] = {
+		ZCBOR_MAP_DECODE_KEY_DECODER("hash", zcbor_bstr_decode, hash),
+		ZCBOR_MAP_DECODE_KEY_DECODER("name", zcbor_tstr_decode, name ? name : &unused),
+	};
+
+	return !zcbor_map_decode_bulk(ctxt->reader->zs, fields, ARRAY_SIZE(fields), &decoded) &&
+	       hash->len == SCRIPT_HASH_LEN && (!name || name->len);
+}
+
+static int media_block(struct smp_streamer *ctxt)
+{
+	struct zcbor_string name = { 0 };
+	struct zcbor_string hash = { 0 };
+
+	if (!decode_script(ctxt, &name, &hash) ||
+	    badge_settings_block_script(name.value, name.len, hash.value)) {
+		return MGMT_ERR_EINVAL;
+	}
+	return MGMT_ERR_EOK;
+}
+
+static int media_unblock(struct smp_streamer *ctxt)
+{
+	struct zcbor_string hash = { 0 };
+
+	if (!decode_script(ctxt, NULL, &hash)) {
+		return MGMT_ERR_EINVAL;
+	}
+	return to_mgmt_err(badge_settings_unblock_script(hash.value));
+}
+
+#endif
+
 static const struct mgmt_handler media_handlers[] = {
 	{ .mh_read = media_info },
 	{ .mh_read = media_list },
@@ -677,6 +777,11 @@ static const struct mgmt_handler media_handlers[] = {
 	{ .mh_write = media_mkdir },
 	{ .mh_write = media_remove },
 	{ .mh_write = media_rename },
+#ifdef CONFIG_BADGE_CHAOS_COMM
+	{ .mh_read = media_blocked },
+	{ .mh_write = media_block },
+	{ .mh_write = media_unblock },
+#endif
 };
 
 static struct mgmt_group media_group = {

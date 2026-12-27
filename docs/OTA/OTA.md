@@ -2,9 +2,11 @@ OTA Firmware Update Instructions
 =============================
 Use the WebUI for the easiest way to flash, if that gives trouble this is an alternative route.
 
+These steps are for rev1 badges with the old two-slot firmware, which v0.14 is the last release of. Newer firmware needs the WebUI, which moves the badge to the [large firmware](../../README.md#large-firmware-for-rev1). Rev2 badges are described in the [README](../../README.md#ota-firmware-update).
+
 - Install Nordic Device Manager app: https://www.nordicsemi.com/Products/Development-tools/nRF-Connect-Device-Manager
 
-- Download the latest firmware .zip file from the root of this repository. (e.g. cool-s-firmware-v0.4.zip)
+- Download `cool-s-firmware-v0.14-dfu.zip` from the [v0.14 release](https://github.com/timonsku/Cool-S-Badge/releases/tag/v0.14).
 
 - Open the Nordic Device Manager app.
 

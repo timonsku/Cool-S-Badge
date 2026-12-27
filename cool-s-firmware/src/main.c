@@ -52,9 +52,11 @@
 #include "media_files.h"
 #include "preview.h"
 #include "script.h"
+#include "script_share.h"
 #include "badge_settings.h"
 #include "battery.h"
 #include "accel.h"
+#include "chaos_comm.h"
 #include "usb_recovery.h"
 
 #ifdef CONFIG_MCUMGR_GRP_STAT
@@ -146,6 +148,8 @@ enum display_state {
 	DISPLAY_LUA,
 	DISPLAY_LOADING_PYTHON,
 	DISPLAY_PYTHON,
+	/* a script from another badge, in memory only */
+	DISPLAY_RECEIVED,
 };
 
 /* in the order the bottom buttons step through them */
@@ -214,6 +218,7 @@ LOG_MODULE_REGISTER(app);
  * Bottom right / left: next / previous file, or brightness while held.
  * Both twice: show the battery.
  * Top: used by the script.
+ * Both at once: reject a script just received, or show the battery.
  */
 enum {
 	BUTTON_TOP_RIGHT = 0,
@@ -238,11 +243,21 @@ enum {
 	REQUEST_RENDER = BIT(8),
 	REQUEST_SHOW_BATTERY = BIT(9),
 	REQUEST_RELOAD = BIT(10),
+	REQUEST_RECEIVED = BIT(11),
+	REQUEST_TOP_COMBO = BIT(12),
 };
 static atomic_t requests;
 
 /* index of the current file within its folder, 0 for none */
 static volatile int selected;
+
+/* for DISPLAY_RECEIVED, selected stays that of the file shown before */
+static struct {
+	struct shared_script script;
+	enum media_kind before;
+	char before_path[MEDIA_PATH_MAX];
+	int64_t at;
+} received;
 
 #define SET_DEFAULT_HOLD_MS 3000
 #define DOUBLE_CLICK_MS 600
@@ -250,6 +265,7 @@ static volatile int selected;
 #define BRIGHTNESS_STEP_MS 100
 #define POWER_OFF_HOLD_MS 1000
 #define BATTERY_SHOW_MS 3000
+#define REJECT_MS (2 * 60 * 1000)
 #define USB_WAKEUP_SHOW_MS 1000
 /* lets the battery voltage recover with the LEDs off */
 #define BATTERY_SETTLE_MS 100
@@ -739,9 +755,10 @@ int display_run_script(const char *dir, const char *name) {
 static void play_preview(void) {
 	size_t len;
 	const uint8_t *data = preview_data(&len);
-	if (preview_receiving() || len == 0) {
+	if (!data) {
 		return;
 	}
+	preview_in_use();
 	gd_GIF *next = gd_open_gif_memory(data, len);
 	if (!next) {
 		LOG_WRN("The preview is not a GIF the badge can play");
@@ -766,11 +783,18 @@ static void end_preview(void) {
 
 static void play_gif_frame(void) {
 	int ret;
-	if(!gif || display_state != DISPLAY_GIF || k_uptime_get() < gif_next_frame_at){
+	if(!gif || display_state != DISPLAY_GIF){
 		return;
 	}
-	// the buffer is being overwritten
-	if(gif_is_preview && preview_receiving()){
+	if(gif_is_preview){
+		size_t len;
+		// the buffer is being overwritten
+		if(!preview_data(&len)){
+			return;
+		}
+		preview_in_use();
+	}
+	if(k_uptime_get() < gif_next_frame_at){
 		return;
 	}
 	ret = gd_get_frame(gif);
@@ -824,6 +848,8 @@ static enum media_kind current_kind(void) {
 	case DISPLAY_PYTHON:
 		return MEDIA_PYTHON;
 #endif
+	case DISPLAY_RECEIVED:
+		return received.before;
 	default:
 		return MEDIA_PNG;
 	}
@@ -931,6 +957,7 @@ void display_state_process() {
 // steps through all files, wrapping around
 static void step_file(int delta) {
 	enum media_kind kind = current_kind();
+	bool leaving_received = display_state == DISPLAY_RECEIVED;
 	int counts[MEDIA_KINDS];
 	int total = 0;
 
@@ -940,11 +967,14 @@ static void step_file(int delta) {
 	}
 	// files may have been removed since
 	int index = CLAMP(selected, 0, counts[kind]);
-	if (total == 0 || (total == 1 && index > 0)) {
+	if (total == 0 || (total == 1 && index > 0 && !leaving_received)) {
 		LOG_INF("Nothing else to show");
 		return;
 	}
-	index += delta;
+	// a received script is between the file before it and the next one
+	if (!leaving_received || delta > 0) {
+		index += delta;
+	}
 	while (index < 1 || index > counts[kind]) {
 		if (index < 1) {
 			kind = (kind + MEDIA_KINDS - 1) % MEDIA_KINDS;
@@ -958,9 +988,119 @@ static void step_file(int delta) {
 	show_file(kind, index);
 }
 
+#ifdef CONFIG_BADGE_CHAOS_COMM
+
+void display_script_received(void) {
+	atomic_or(&requests, REQUEST_RECEIVED);
+}
+
+static void show_before_received(void) {
+	int index = media_index(media_kinds[received.before].dir, received.before_path);
+
+	// also when that file does not load
+	script_stop();
+	clear_display();
+	if (index > 0) {
+		show_file(received.before, index);
+	} else {
+		show_start();
+	}
+}
+
+static void run_received(void) {
+	struct shared_script script;
+	const uint8_t *data = script_share_received(&script);
+
+	if (!data) {
+		return;
+	}
+	enum media_kind before = current_kind();
+	bool was_script = media_kinds[before].engine || display_state == DISPLAY_RECEIVED;
+	int rc = script_start_data(script.name, data, script.size);
+
+	script_share_done(rc != 0 && rc != -EBUSY);
+	if (display_state != DISPLAY_RECEIVED) {
+		received.before = before;
+		if (selected < 1 || media_path(media_kinds[before].dir, selected, received.before_path,
+					       sizeof(received.before_path)) != 0) {
+			received.before_path[0] = 0;
+		}
+	}
+	if (rc == 0) {
+		received.script = script;
+		received.at = k_uptime_get();
+		display_state_set(DISPLAY_RECEIVED);
+	} else if (was_script) {
+		show_before_received();
+	}
+}
+
+// false if there is no received script or it is too late
+static bool reject_received(void) {
+	if (display_state != DISPLAY_RECEIVED || k_uptime_get() - received.at >= REJECT_MS) {
+		return false;
+	}
+	script_share_rejected(&received.script);
+	show_before_received();
+	return true;
+}
+
+// Finds a name that is not taken, path has to fit MEDIA_PATH_MAX
+static bool new_script_path(const char *name, char *path) {
+	const char *dot = strrchr(name, '.');
+	const char *ending = dot && dot != name ? dot : "";
+	int stem = strlen(name) - strlen(ending);
+	char suffix[4] = "";
+
+	for (int i = 2; i < 100; i++) {
+		int space = SCRIPT_NAME_MAX - strlen(suffix) - strlen(ending);
+		if (space < 1) {
+			return false;
+		}
+		snprintf(path, MEDIA_PATH_MAX, MEDIA_ROOT "/py/%.*s%s%s", MIN(stem, space), name,
+			 suffix, ending);
+		if (!file_exists(path)) {
+			return true;
+		}
+		snprintf(suffix, sizeof(suffix), "_%d", i);
+	}
+	return false;
+}
+
+// from now on it is a file like any other
+static void save_received(void) {
+	char path[MEDIA_PATH_MAX];
+	size_t len;
+	const uint8_t *data = script_data(&len);
+
+	if (!data || !new_script_path(received.script.name, path)) {
+		return;
+	}
+	make_folder(path);
+	int rc = file_write_replace(path, MEDIA_ROOT "/.received.tmp", data, len);
+	if (rc != 0) {
+		LOG_ERR("Could not save %s: %d", path, rc);
+		return;
+	}
+	LOG_INF("Saved %s", path);
+	script_saved(path);
+	selected = MAX(media_index("py", path), 0);
+	display_state_set(DISPLAY_PYTHON);
+}
+
+#endif
+
 static void set_selection_as_default(void) {
 	char path[MEDIA_PATH_MAX];
 
+#ifdef CONFIG_BADGE_CHAOS_COMM
+	if (display_state == DISPLAY_RECEIVED) {
+		save_received();
+		if (display_state == DISPLAY_RECEIVED) {
+			return;
+		}
+	}
+#endif
 	if (selected < 1 || media_path(media_kinds[current_kind()].dir, selected, path, sizeof(path)) != 0) {
 		return;
 	}
@@ -988,10 +1128,24 @@ static ssize_t read_led(struct bt_conn *conn,
 	return 0;
 }
 
+// Whether an app is connected, there is only room for one
+static bool app_connected;
+
+static bool is_app(struct bt_conn *conn)
+{
+	return !IS_ENABLED(CONFIG_BADGE_CHAOS_COMM) || !chaos_comm_owns(conn);
+}
+
 static void adv_work_handler(struct k_work *work)
 {
+	if (app_connected) {
+		return;
+	}
 	int err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_2, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 
+	if (err == -EALREADY) {
+		return;
+	}
 	if (err) {
 		LOG_INF("Advertising failed to start (err %d)\n", err);
 		return;
@@ -1008,16 +1162,24 @@ static void advertising_start(void)
 
 static void connected(struct bt_conn *conn, uint8_t err)
 {
+	if (!is_app(conn)) {
+		return;
+	}
 	if (err) {
 		LOG_INF("Connection failed, err 0x%02x %s\n", err, bt_hci_err_to_str(err));
 		return;
 	}
 	bluetooth_ok = true;
+	app_connected = true;
 	LOG_INF("Connected\n");
 }
 
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
+	if (!is_app(conn)) {
+		return;
+	}
+	app_connected = false;
 	LOG_INF("Disconnected, reason 0x%02x %s\n", reason, bt_hci_err_to_str(reason));
 }
 
@@ -1046,6 +1208,9 @@ static enum mgmt_cb_return on_smp_command(uint32_t event, enum mgmt_cb_return pr
 	if (cmd->group == MGMT_GROUP_ID_OS) {
 		LOG_INF("SMP request: group %u, id %u, op %u", cmd->group, cmd->id, cmd->op);
 	}
+	if (IS_ENABLED(CONFIG_BADGE_CHAOS_COMM) && cmd->group == MGMT_GROUP_ID_FS) {
+		chaos_comm_pause();
+	}
 	return MGMT_CB_OK;
 }
 
@@ -1056,7 +1221,7 @@ static struct mgmt_callback smp_command_callback = {
 
 static void recycled_cb(void)
 {
-	LOG_INF("Connection object available from previous conn. Disconnect is complete!\n");
+	LOG_DBG("Connection object available from previous conn. Disconnect is complete!");
 	advertising_start();
 }
 
@@ -1085,7 +1250,7 @@ static int button_index(uint16_t code)
 
 // Both top buttons pressed and released before they turn the badge off.
 // Call before button_held changes.
-static void check_battery_combo(int index, bool pressed, bool consumed)
+static void check_top_combo(int index, bool pressed, bool consumed)
 {
 	static int64_t since;
 	bool top = index == BUTTON_TOP_RIGHT || index == BUTTON_TOP_LEFT;
@@ -1098,7 +1263,7 @@ static void check_battery_combo(int index, bool pressed, bool consumed)
 		since = top && alone && button_held[other] ? k_uptime_get() : 0;
 	} else if (since && top) {
 		if (k_uptime_get() - since < POWER_OFF_HOLD_MS) {
-			atomic_or(&requests, REQUEST_SHOW_BATTERY);
+			atomic_or(&requests, REQUEST_TOP_COMBO);
 		}
 		since = 0;
 	}
@@ -1137,7 +1302,7 @@ static void input_event_callback(struct input_event *evt, void *user_data)
 	}
 	// presses for the upload prompt have no other effect
 	bool consumed = update_approval_button(index, evt->value);
-	check_battery_combo(index, evt->value, consumed);
+	check_top_combo(index, evt->value, consumed);
 	check_battery_double_click(index, evt->value, consumed);
 	if (evt->value) {
 		button_down_at[index] = k_uptime_get();
@@ -1620,10 +1785,48 @@ static void migrate_legacy_default(void)
 	}
 }
 
+#ifdef CONFIG_BADGE_CHAOS_COMM
+#define START_SCRIPT MEDIA_ROOT "/py/cool_chaos.py"
+
+static const uint8_t start_script[] = {
+#include "cool_chaos.py.inc"
+};
+
+// only on a badge without any files or settings
+static void install_start_script(void)
+{
+	struct fs_dirent info;
+
+	if (fs_stat(SETTINGS_PATH, &info) != -ENOENT) {
+		return;
+	}
+	for (int kind = 0; kind < MEDIA_KINDS; kind++) {
+		if (media_count(media_kinds[kind].dir) != 0) {
+			return;
+		}
+	}
+	make_folder(START_SCRIPT);
+	if (file_write_replace(START_SCRIPT, MEDIA_ROOT "/.start.tmp", start_script,
+			       sizeof(start_script)) == 0) {
+		LOG_INF("Installed " START_SCRIPT);
+		// empty settings, so it does not come back once deleted
+		file_write_replace(SETTINGS_PATH, MEDIA_ROOT "/.start.tmp", "\xa0", 1);
+	}
+}
+#endif
+
 static void handle_requests(void)
 {
 	atomic_val_t r = atomic_clear(&requests);
-	if (r & REQUEST_SHOW_BATTERY) {
+#ifdef CONFIG_BADGE_CHAOS_COMM
+	if (r & REQUEST_TOP_COMBO && reject_received()) {
+		r &= ~REQUEST_TOP_COMBO;
+	}
+	if (r & REQUEST_RECEIVED) {
+		run_received();
+	}
+#endif
+	if (r & (REQUEST_SHOW_BATTERY | REQUEST_TOP_COMBO)) {
 		display_battery();
 	}
 	if (r & REQUEST_RENDER) {
@@ -1683,6 +1886,9 @@ int main(void)
 	if (storage_ok) {
 		badge_settings_load();
 		migrate_legacy_default();
+#ifdef CONFIG_BADGE_CHAOS_COMM
+		install_start_script();
+#endif
 	}
 
 	if (!device_is_ready(strip)) {
@@ -1733,6 +1939,9 @@ int main(void)
 
 	k_work_init(&adv_work, adv_work_handler);
 	advertising_start();
+	if (IS_ENABLED(CONFIG_BADGE_CHAOS_COMM)) {
+		chaos_comm_start();
+	}
 
 	
 	bool prompting = false;
@@ -1761,14 +1970,15 @@ int main(void)
 				render();
 			}
 			display_state_process();
-			if(!media_kinds[current_kind()].engine) {
+			if(display_state != DISPLAY_RECEIVED && !media_kinds[current_kind()].engine) {
 				script_stop();
 			}
 			if(display_state == DISPLAY_GIF) {
 				playback_animation(&current_animation);
 				// until the next frame, but short enough to stay responsive
 				k_sleep(K_MSEC(CLAMP(gif_next_frame_at - k_uptime_get(), 1, 20)));
-			}else if(display_state == DISPLAY_LUA || display_state == DISPLAY_PYTHON) {
+			}else if(display_state == DISPLAY_LUA || display_state == DISPLAY_PYTHON ||
+				 display_state == DISPLAY_RECEIVED) {
 				if(script_frame(pixels_raw, STRIP_NUM_PIXELS)) {
 					render();
 				}

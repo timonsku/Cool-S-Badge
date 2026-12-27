@@ -53,6 +53,17 @@ if(CONFIG_BADGE_PYTHON)
   target_link_libraries(app PRIVATE micropython)
 endif()
 
+# Broadcasts between badges
+if(CONFIG_BADGE_CHAOS_COMM)
+  target_sources(app PRIVATE src/chaos_comm.c src/chaos_link.c src/script_share.c
+    src/deflate.c)
+  # The script new badges start with
+  generate_inc_file_for_target(app
+    ${CMAKE_CURRENT_SOURCE_DIR}/../web/examples/cool_chaos.py
+    ${ZEPHYR_BINARY_DIR}/include/generated/cool_chaos.py.inc
+  )
+endif()
+
 # Leave out unused lodepng features to save flash
 target_compile_definitions(app PRIVATE
   LODEPNG_NO_COMPILE_ENCODER

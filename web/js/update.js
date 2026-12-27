@@ -35,18 +35,14 @@ let loaderChosen = null;
 const PARTNERS_KEY = 'cool-s-loaders';
 
 const hexHash = (image) => (image?.hash ? toHex(image.hash) : '');
-// The package for a kind of firmware. Older manifests only have file, for rev1.
-export const fileFor = (entry, target) =>
-  entry?.files?.[target] ?? (target === 'nrf52840' ? entry?.file : null);
+// The package for a kind of firmware.
+export const fileFor = (entry, target) => entry?.files?.[target] ?? null;
 // rev1's large firmware replaces the two firmware slots with a firmware loader and one larger slot
 const LARGE = 'nrf52840-loader';
 const isSwitchToLarge = (firmware) => app.target === 'nrf52840' && firmware.target === LARGE;
-// The kind of firmware this badge gets from entry. Rev1 badges move to the large firmware once it is published.
-function targetFor(entry) {
-  const target = app.target ?? 'nrf52840';
-  return target === 'nrf52840' && entry?.files?.[LARGE] ? LARGE : target;
-}
-const packageFor = (entry) => fileFor(entry, targetFor(entry));
+// The kind of firmware this badge gets. Rev1 badges with two slots move to the large firmware.
+const newTarget = () => ((app.target ?? 'nrf52840') === 'nrf52840' ? LARGE : app.target);
+const packageFor = (entry) => fileFor(entry, newTarget());
 // null if there is no package for this badge
 const forThisBadge = (entry) => (packageFor(entry) ? entry : null);
 const activeImage = () => app.images.find((image) => image.active);
@@ -109,7 +105,7 @@ export function updateRemote() {
   const release = forThisBadge(manifest?.release);
   const sameVersion = Boolean(app.ready && release && app.version === release.version);
   // the same version with two firmware slots still has to move to the large firmware
-  const moveOnly = sameVersion && targetFor(release) !== app.target;
+  const moveOnly = sameVersion && newTarget() !== app.target;
   // also allow reinstalling the same version
   const current = sameVersion && !moveOnly;
   const newer = Boolean(app.ready && release && !current &&
@@ -151,8 +147,6 @@ export function updateRemote() {
       ` from ${formatDate(latest.date)}, reports itself as v${latest.version}.`,
     );
   }
-  // a firmware loader keeps no previous firmware
-  $('#fw-dev-fallback').hidden = app.fwLoader || targetFor(latest) === LARGE;
   $('#fw-dev-install').disabled = !app.ready || app.busy || downloading;
 }
 

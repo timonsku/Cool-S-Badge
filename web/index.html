@@ -341,7 +341,38 @@
       </form>
       <p id="settings-name-hint" class="hint" aria-live="polite"></p>
 
-      <div id="settings-charging" class="charging-settings" hidden>
+      <div id="settings-chaos" class="switch-settings" hidden>
+        <h2>Nearby badges</h2>
+        <label class="switch">
+          <input id="settings-chaos-comm" type="checkbox" role="switch" autocomplete="off" disabled
+                 aria-describedby="settings-chaos-comm-hint">
+          <span>Cool Chaos Communication</span>
+        </label>
+        <p id="settings-chaos-comm-hint" class="hint">
+          Badges in range notice each other, and Python scripts can send them messages, without pairing. It has no
+          name, so it does not clutter Bluetooth lists. Turned off, the badge neither sends nor listens.
+        </p>
+        <label class="switch">
+          <input id="settings-receive-scripts" type="checkbox" role="switch" autocomplete="off" disabled
+                 aria-describedby="settings-receive-scripts-hint">
+          <span>Receive scripts</span>
+        </label>
+        <p id="settings-receive-scripts-hint" class="hint">
+          Other badges can send you the Python script they are running, and yours runs it right away. Press the top two
+          buttons together within 2 minutes to reject it, or hold the bottom two for 3 seconds to keep it. Otherwise it is
+          gone after a restart.
+        </p>
+        <h3 id="settings-blocked-title">Blocked scripts</h3>
+        <p class="hint">
+          A script you reject twice ends up here, and the badge does not take it any more. A changed version counts as a
+          different script. The list holds 10, a new one replaces the oldest.
+        </p>
+        <ul id="settings-blocked" class="blocked-scripts" aria-labelledby="settings-blocked-title"></ul>
+        <button id="settings-block" type="button" disabled>Block a script file…</button>
+        <input id="settings-block-file" type="file" accept=".py" aria-label="Script to block" hidden>
+      </div>
+
+      <div id="settings-charging" class="switch-settings" hidden>
         <h2>Charging</h2>
         <label class="switch">
           <input id="settings-fast-charging" type="checkbox" role="switch" autocomplete="off" disabled
@@ -435,7 +466,7 @@
         <h3>Development build</h3>
         <p class="hint">
           <span id="fw-dev-text"></span>
-          It has not been tested like a release. <span id="fw-dev-fallback">If it fails to start, the badge returns to its current firmware.</span>
+          It has not been tested like a release.
         </p>
         <button id="fw-dev-install" type="button">Flash latest commit</button>
       </div>
@@ -507,9 +538,9 @@
           <input id="recovery-file" type="file" accept=".zip,.bin" aria-label="Firmware file">
         </div>
         <p id="recovery-error" class="banner error" role="alert" hidden></p>
-        <p id="recovery-large" class="hint">
-          A rev1 badge with the large firmware goes back to the normal firmware with this. To keep the large one, install
-          its firmware loader here and then the large firmware on the Firmware Update tab.
+        <p id="recovery-rev1" class="hint">
+          Rev1 firmware does not fit through USB recovery, so this installs its firmware loader. The badge then takes the
+          firmware over Bluetooth, on the Firmware Update tab.
         </p>
         <div class="recovery-leave">
           <p>Entered USB recovery by accident? Start the firmware on the badge again without installing anything.</p>

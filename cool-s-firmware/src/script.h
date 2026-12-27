@@ -13,6 +13,7 @@
 #include "accel.h"
 
 #define SCRIPT_LEDS DT_PROP(DT_ALIAS(led_strip), chain_length)
+#define SCRIPT_HASH_LEN 32
 
 struct script_engine {
 	const char *name;
@@ -31,6 +32,18 @@ extern const struct script_engine python_engine;
  */
 int script_start(const struct script_engine *engine, const char *path);
 
+/* The same for a Python script in memory, which is copied. name appears as its path. */
+int script_start_data(const char *name, const uint8_t *data, size_t len);
+
+/* The copy, NULL if the script comes from a file. Valid until the next start. */
+const uint8_t *script_data(size_t *len);
+
+/* After saving the copy, path is where it is now */
+void script_saved(const char *path);
+
+/* Whether the Python script last started, and not stopped since, has this SHA-256 */
+bool script_is(const uint8_t *hash);
+
 /* Stops the running script and waits for it to end */
 void script_stop(void);
 
@@ -46,6 +59,9 @@ void script_input(enum script_button button, bool pressed);
 /* Passes an accelerometer event to the script's motion() */
 void script_motion(enum accel_event event, uint8_t detail);
 
+/* Ends the script's script_wait() early */
+void script_wake(void);
+
 /* Copies the latest frame into out, false if there is no new one */
 bool script_frame(struct led_rgb *out, size_t n);
 
@@ -60,7 +76,7 @@ int display_run_script(const char *dir, const char *name);
 #define SCRIPT_DEFAULT_FPS 50
 #define SCRIPT_MAX_FPS 100
 
-/* memory for the engine, uninitialised */
+/* memory for the engine, uninitialised. script_data() is at its end. */
 extern uint8_t script_heap[];
 extern const size_t script_heap_size;
 
@@ -86,8 +102,16 @@ void script_loaded(int result);
 /* Whether the script has to end */
 bool script_stopping(void);
 
+/* Hash the script while reading it, for script_is() */
+void script_hash_start(void);
+void script_hash_add(const void *data, size_t len);
+void script_hash_finish(void);
+
+/* Reads the running script and its file name, -EFBIG if it is longer than max */
+int script_copy(uint8_t *out, size_t max, size_t *len, char *name, size_t name_size);
+
 /* Reads a whole script of at most max bytes. size returns its length, call with out NULL first. */
-int script_read(const char *path, char *out, size_t max, size_t *size);
+int script_read(const char *path, void *out, size_t max, size_t *size);
 
 /* Logs and remembers an error, like "name.lua:12: ...", and shows it on the LEDs */
 void script_failed(const char *what, const char *message);

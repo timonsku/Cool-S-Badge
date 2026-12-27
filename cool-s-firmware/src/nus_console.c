@@ -38,8 +38,12 @@ static K_WORK_DELAYABLE_DEFINE(send_work, send);
 static void smallest_mtu(struct bt_conn *conn, void *data)
 {
 	uint16_t *mtu = data;
+	struct bt_conn_info info;
 
-	*mtu = MIN(*mtu, bt_gatt_get_mtu(conn));
+	/* also gets those reserved for advertising */
+	if (bt_conn_get_info(conn, &info) == 0 && info.state == BT_CONN_STATE_CONNECTED) {
+		*mtu = MIN(*mtu, bt_gatt_get_mtu(conn));
+	}
 }
 
 static void send(struct k_work *work)

@@ -9,6 +9,33 @@
 configdefault CDC_ACM_SERIAL_ENABLE_AT_BOOT
 	default n if UDC_DWC2
 
+# For the second advertisement, see BADGE_CHAOS_COMM
+configdefault BT_EXT_ADV_MAX_ADV_SET
+	default 2 if BADGE_CHAOS_COMM
+
+# An app and two badges, one in each direction
+configdefault BT_MAX_CONN
+	default 3 if BADGE_CHAOS_COMM
+
+configdefault BT_CTLR_SDC_PERIPHERAL_COUNT
+	default 2 if BADGE_CHAOS_COMM
+
+# Leaves time to hear other badges while an app is connected, events get longer when needed
+configdefault BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT
+	default 2500 if BADGE_CHAOS_COMM
+
+# src/chaos_link.c chooses it
+choice BT_AUTO_PHY_CENTRAL
+	default BT_AUTO_PHY_CENTRAL_NONE if BADGE_CHAOS_COMM
+endchoice
+
+configdefault BT_ID_MAX
+	default 2 if BADGE_CHAOS_COMM
+
+# Enough for legacy advertisements, longer ones use the other buffers
+configdefault BT_BUF_EVT_DISCARDABLE_SIZE
+	default 58 if BADGE_CHAOS_COMM
+
 source "Kconfig.zephyr"
 
 config BATTERY_LOG
@@ -54,6 +81,20 @@ config BADGE_PYTHON
 	  rev2 and rev1's large firmware: MicroPython runs the scripts in the
 	  py folder (src/py_anim.c), next to the Lua ones. The two-slot rev1
 	  firmware lacks the flash for it.
+
+config BADGE_CHAOS_COMM
+	bool "Cool Chaos Communication between badges"
+	default y
+	depends on BADGE_PYTHON
+	select BT_OBSERVER
+	select BT_EXT_ADV
+	select BT_CENTRAL
+	select BT_GATT_CLIENT
+	select BT_USER_PHY_UPDATE
+	help
+	  Badges near each other notice each other without a connection
+	  (src/chaos_comm.c). They connect to send each other messages and
+	  Python scripts (src/chaos_link.c).
 
 config BADGE_SCRIPT_HEAP_SIZE
 	int "Memory for scripts, in bytes"

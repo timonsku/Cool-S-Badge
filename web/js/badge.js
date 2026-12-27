@@ -13,7 +13,8 @@ const IMAGE = { STATE: 0, UPLOAD: 1 };
 const FS = { FILE: 0, CLOSE: 4 };
 const MEDIA = {
   INFO: 0, LIST: 1, PREPARE: 2, COMMIT: 3, DELETE: 4, PREVIEW: 5, WALK: 6, PUT: 7, RUN: 8, SCRIPT: 9, FORMAT: 10,
-  SETTINGS: 11, SET_SETTINGS: 12, BATTERY: 13, MKDIR: 14, REMOVE: 15, RENAME: 16,
+  SETTINGS: 11, SET_SETTINGS: 12, BATTERY: 13, MKDIR: 14, REMOVE: 15, RENAME: 16, BLOCKED: 17,
+  BLOCK: 18, UNBLOCK: 19,
 }; // cool-s-firmware/src/media_mgmt.c
 
 const MOUNT = '/lfs1';
@@ -86,6 +87,26 @@ export class Badge {
       }
       throw error;
     }
+  }
+
+  // [{ name, hash }] of the scripts the badge does not take from others
+  async blockedScripts() {
+    const found = [];
+    for (let skip = 0; skip !== undefined;) {
+      const { scripts, next } = await this.smp.request(READ, GROUP.MEDIA, MEDIA.BLOCKED, { skip });
+      for (let i = 0; i < scripts.length; i += 2) found.push({ name: scripts[i], hash: scripts[i + 1] });
+      skip = next;
+    }
+    return found;
+  }
+
+  // hash: the SHA-256 of the file
+  async blockScript(name, hash) {
+    await this.smp.request(WRITE, GROUP.MEDIA, MEDIA.BLOCK, { name, hash });
+  }
+
+  async unblockScript(hash) {
+    await this.smp.request(WRITE, GROUP.MEDIA, MEDIA.UNBLOCK, { hash });
   }
 
   // legacy: use the iPixel packet

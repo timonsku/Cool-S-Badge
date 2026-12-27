@@ -133,6 +133,102 @@ def frame():
     flash *= 0.9
 ```
 
+## Nearby badges
+
+Badges notice each other over Bluetooth and can send each other messages, without pairing. All of them need
+firmware newer than v0.14, and "Cool Chaos Communication" turned on in the web UI's Settings tab, which it is by
+default.
+
+Define `nearby(count, proximity)` and the badge calls it when the script starts and whenever something changes. `count`
+is the number of badges in range. `proximity` is how close the closest one is, from 0 (barely in range) to 1 (side by
+side), and 0 if there is none.
+
+```python
+badges = 0
+
+def nearby(count, proximity):
+    global badges
+    badges = count
+
+def frame():
+    led.clear()
+    for i in range(min(badges, led.count)):
+        led[i] = GREEN   # one LED for each badge in range
+```
+
+The proximity comes from the signal strength, averaged over about 2 seconds, so treat it as a rough value. It also
+depends on how the badges are turned and on who stands in between. The weaker antenna of rev1 is made up for. Leave out
+`proximity` to be called only when the number changes. A badge that leaves still counts for about 15 seconds. At most
+128 are counted.
+
+`badges()` returns a list of the badges in range, the closest first. Send a message to any of them with `send`, and
+define `receive` to get theirs.
+
+| | What it does |
+| --- | --- |
+| `badges()` | List of the badges in range. The first call starts looking for them unless the script has `nearby` or `receive`, so it returns an empty list. |
+| `badge.send(data)` | Sends text or bytes, at most 200 bytes, to this badge only. `False` if it is not in range any more, too many messages are waiting or the service is turned off. |
+| `badge.proximity` | How close the badge is right now, from 0 to 1. 0 if it is gone. |
+| `badge.address` | Its address, 6 bytes of which the last four are in its default name |
+| `receive(data, sender)` | The badge calls it once for each message. `data` is always `bytes`, `data.decode()` makes text of it. `sender` is the badge that sent it, so `sender.send(...)` answers. |
+
+```python
+flash = 0
+
+def input(button, pressed):
+    if pressed:
+        for badge in badges():
+            badge.send('hello')
+
+def receive(data, sender):
+    global flash
+    flash = 1
+    if data == b'hello':
+        sender.send('hi')   # only to the badge that said hello
+
+def frame():
+    global flash
+    led.fill(dim(PINK, flash))
+    flash *= 0.9
+```
+
+The same badge is always equal, so `sender in badges()` works, and so does a dictionary with badges as keys, for example
+to count points for each.
+
+- `send` returns at once and the badge connects in the background. The first message to a badge takes about half a second,
+  further ones about a tenth. The connection stays open for 3 seconds after the last one.
+- Messages to one badge arrive in order. One that cannot be delivered within 30 seconds is lost, and so is one that no
+  running script receives.
+- The badge connects to one other badge at a time, so a message to many of them takes a while to reach all.
+- Anyone in range can send messages, so check what you receive.
+- The badge does not listen for others while files are copied to it.
+
+### Passing on a script
+
+`share()` sends a copy of the running script to every badge in range at that moment, and they run it right away,
+whatever they were showing. It returns `True` when sending has started, and `False` while a script is still being sent
+or if the service is turned off.
+
+```python
+def input(button, pressed):
+    if pressed:
+        share()   # a top button passes this script on
+```
+
+- The badge looks for others for 20 seconds and passes the script on to one after the other. A script larger than 16 KB
+  raises `ValueError`.
+- The script keeps running meanwhile, but the badge does not take scripts from others.
+- Badges that already run or have saved exactly the same script ignore it.
+- `share()` sends the script as it was started. If its file has changed since, it raises `RuntimeError`.
+- Only the script itself is sent, without the values of its variables.
+- A badge keeps a received script in memory only. Its owner can reject or save it, see
+  [Nearby badges](../README.md#nearby-badges) in the README.
+
+`proximity.py` and `boop.py` are short scripts to start with, one lights an LED for each badge in range and the other
+sends them a message. `color_throw.py` sends colours and `pass_it_on.py` itself. New badges start with `cool_chaos.py`,
+which shows the badges in range. All are in [web/examples](../web/examples).
+[CHAOS.md](CHAOS.md) describes what is sent, for devices other than badges.
+
 ## I2C
 
 The STEMMA QT connector is on the bus `'i2c21'`. `machine.I2C` is the one from MicroPython's Zephyr port, with all its

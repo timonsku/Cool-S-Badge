@@ -71,7 +71,7 @@ function update() {
   $('#recovery-file').disabled = installing;
   $('#recovery-install').disabled = !ready || installing || (fromFile && !picked);
   $('#recovery-leave').disabled = !ready || installing;
-  $('#recovery-large').hidden = soc !== 'nrf52840';
+  $('#recovery-rev1').hidden = soc !== 'nrf52840';
 }
 
 // Finds out whether the bootloader or the firmware answers. Only the firmware reports splitStatus.
@@ -117,9 +117,12 @@ function listSources() {
   const add = (file, textContent) => {
     if (file) options.push(el('option', { value: file, textContent }));
   };
-  add(fileFor(release, soc), `Release v${release?.version}`);
-  add(fileFor(latest, soc), `Development build ${latest?.commit.slice(0, 7)}, not tested like a release`);
-  if (soc === 'nrf52840') add((release?.loaders ?? {})[LARGE] ?? latest?.loaders?.[LARGE], 'Firmware loader for the large firmware');
+  if (soc === 'nrf52840') {
+    add(release?.loaders?.[LARGE] ?? latest?.loaders?.[LARGE], 'Firmware loader');
+  } else {
+    add(fileFor(release, soc), `Release v${release?.version}`);
+    add(fileFor(latest, soc), `Development build ${latest?.commit.slice(0, 7)}, not tested like a release`);
+  }
   options.push(el('option', { value: 'file', textContent: 'A file from this computer' }));
   const select = $('#recovery-source');
   const before = select.value;
@@ -132,8 +135,8 @@ function checkTarget(firmware) {
     throw new Error(`This firmware is for ${LAYOUTS[firmware.target].name}, but this badge is ${LAYOUTS[soc].name}.`);
   }
   if (firmware.target === LARGE && !firmware.loaderHash) {
-    throw new Error('The large firmware does not fit through USB recovery. Install its firmware loader here, ' +
-      'then the large firmware on the Firmware Update tab.');
+    throw new Error('This firmware does not fit through USB recovery. Install the firmware loader here, ' +
+      'then the firmware on the Firmware Update tab.');
   }
 }
 

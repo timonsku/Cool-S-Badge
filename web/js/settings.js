@@ -3,6 +3,7 @@
 import { app } from './app.js';
 import { $, el, notify } from './dom.js';
 import { LAYOUTS } from './firmware-file.js';
+import { deviceName } from './formats.js';
 
 const PREFIX = 'LED_BLE_';
 // has to match badge_name_valid() in the firmware
@@ -32,11 +33,19 @@ const ACCEL = [
     text: (v, hz) => (v ? `${((512 * v) / hz).toFixed(1)} s` : ms(16, hz)) },
 ];
 
-// Switches of rev2's charging settings, by their field of settings()
-const CHARGING = { fast_charging: '#settings-fast-charging', charging_led: '#settings-charging-led' };
+// Switches by their field of settings()
+const SWITCHES = {
+  chaos_comm: '#settings-chaos-comm',
+  receive_scripts: '#settings-receive-scripts',
+  // rev2 only
+  fast_charging: '#settings-fast-charging',
+  charging_led: '#settings-charging-led',
+};
 
 // undefined: not read yet, null: not supported
 let settings;
+// [{ name, hash }] of the scripts not taken from other badges
+let blocked = [];
 let loading = false;
 
 // the latest value, sent once the previous one has arrived
@@ -44,6 +53,9 @@ let brightnessWanted = null;
 let brightnessSending = false;
 
 const legacy = () => settings === null;
+// whether scripts can talk to nearby badges
+export const hasChaosComm = () => Boolean(settings) && 'chaos_comm' in settings;
+const hasReceiveScripts = () => Boolean(settings) && 'receive_scripts' in settings;
 const nameMax = () => settings?.max ?? 18;
 
 function nameProblem(name) {
@@ -75,6 +87,7 @@ export async function loadSettings() {
   loading = true;
   try {
     settings = await app.badge.settings();
+    blocked = hasReceiveScripts() ? await app.badge.blockedScripts() : [];
   } catch (error) {
     notify(`Could not read the settings: ${error.message}`, 'error');
   } finally {
@@ -85,6 +98,7 @@ export async function loadSettings() {
 
 export function resetSettings() {
   settings = undefined;
+  blocked = [];
   show();
 }
 
@@ -98,8 +112,40 @@ function show() {
   if (known && settings.accel) {
     ACCEL.forEach((_, i) => { $(`#settings-accel-${i}`).value = settings.accel[i] ?? ACCEL[i].min; });
   }
-  for (const [field, id] of Object.entries(CHARGING)) $(id).checked = Boolean(settings?.[field]);
+  for (const [field, id] of Object.entries(SWITCHES)) $(id).checked = Boolean(settings?.[field]);
+  showBlocked();
   update();
+}
+
+const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+function showBlocked() {
+  const rows = blocked.map(({ name, hash }) => {
+    const remove = el('button', { type: 'button', textContent: 'Remove', 'aria-label': `Remove ${name}` });
+    remove.addEventListener('click', () => changeBlocked(() => app.badge.unblockScript(hash)));
+    return el('li', {}, el('span', { className: 'blocked-name', textContent: name }),
+      el('span', { className: 'blocked-hash mono', title: `SHA-256 ${hex(hash)}`, textContent: hex(hash.subarray(0, 4)) }),
+      remove);
+  });
+  $('#settings-blocked').replaceChildren(...(rows.length ? rows : [el('li', { className: 'hint', textContent: 'None' })]));
+}
+
+async function changeBlocked(change) {
+  await app.run(async () => {
+    try {
+      await change();
+    } finally {
+      // the badge may have changed it as well
+      if (app.ready) blocked = await app.badge.blockedScripts();
+    }
+  });
+  show();
+}
+
+async function blockFile(file) {
+  const data = await file.arrayBuffer();
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  await changeBlocked(() => app.badge.blockScript(deviceName(file.name, 'py'), hash));
 }
 
 const accelValues = () => Uint8Array.from(ACCEL, (_, i) => Number($(`#settings-accel-${i}`).value));
@@ -158,8 +204,13 @@ function update() {
     $('#settings-accel-reset').disabled = !app.ready || app.busy;
   }
 
+  $('#settings-chaos').hidden = !hasChaosComm();
   $('#settings-charging').hidden = !(known && 'fast_charging' in settings);
-  for (const id of Object.values(CHARGING)) $(id).disabled = !known || !app.ready || app.busy;
+  for (const id of Object.values(SWITCHES)) $(id).disabled = !known || !app.ready || app.busy;
+  if (known && !settings.chaos_comm) $('#settings-receive-scripts').disabled = true;
+  for (const button of document.querySelectorAll('#settings-block, #settings-blocked button')) {
+    button.disabled = !app.ready || app.busy;
+  }
 
   const input = $('#settings-name');
   const name = input.value.trim();
@@ -194,7 +245,7 @@ export function setupSettings() {
     sendBrightness();
   });
 
-  for (const [field, id] of Object.entries(CHARGING)) {
+  for (const [field, id] of Object.entries(SWITCHES)) {
     $(id).addEventListener('change', async ({ target }) => {
       const value = target.checked;
       await app.run(async () => {
@@ -205,6 +256,13 @@ export function setupSettings() {
       show();
     });
   }
+
+  $('#settings-block').addEventListener('click', () => $('#settings-block-file').click());
+  $('#settings-block-file').addEventListener('change', ({ target }) => {
+    const [file] = target.files;
+    target.value = '';
+    if (file) blockFile(file);
+  });
 
   const input = $('#settings-name');
   input.addEventListener('input', update);

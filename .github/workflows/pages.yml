@@ -42,70 +42,37 @@ jobs:
           latest=null
           release=null
 
-          # file: rev1's package, files: packages by kind of firmware (LAYOUTS in web/js/firmware-file.js), loaders: firmware loaders
+          # files: packages by kind of firmware (LAYOUTS in web/js/firmware-file.js), loaders: firmware loaders
           run=$(gh run list --workflow firmware.yml --branch main --event push --status success --limit 1 \
             --json databaseId,headSha --jq '.[0] // empty | "\(.databaseId) \(.headSha)"')
           if [ -n "$run" ]; then
             read -r id sha <<< "$run"
             # artifacts expire after 90 days
-            if gh run download "$id" --pattern 'cool-s-firmware-*' --dir build; then
-              dir=$(find build -mindepth 1 -maxdepth 1 -type d | head -n 1)
+            if gh run download "$id" --pattern 'cool-s-rev1-large-firmware-*' --pattern 'cool-s-rev2-firmware-*' --dir build; then
+              rev1=$(find build -mindepth 1 -maxdepth 1 -type d -name 'cool-s-rev1-large-firmware-*')
+              rev2=$(find build -mindepth 1 -maxdepth 1 -type d -name 'cool-s-rev2-firmware-*')
               mkdir -p _site/firmware/latest
-              cp "$dir/dfu_application.zip" _site/firmware/latest/
-              files='{"nrf52840": "firmware/latest/dfu_application.zip"}'
-              loaders='{}'
-              if gh run download "$id" --pattern 'cool-s-rev2-firmware-*' --dir build-rev2; then
-                dir2=$(find build-rev2 -mindepth 1 -maxdepth 1 -type d | head -n 1)
-                cp "$dir2/dfu_application.zip" _site/firmware/latest/dfu_application-rev2.zip
-                files=$(jq '. + {nrf54lm20a: "firmware/latest/dfu_application-rev2.zip"}' <<< "$files")
-                if [ -f "$dir2/dfu_fw_loader_installer.zip" ]; then
-                  cp "$dir2/dfu_fw_loader_installer.zip" _site/firmware/latest/loader-rev2.zip
-                  loaders='{"nrf54lm20a": "firmware/latest/loader-rev2.zip"}'
-                fi
-              fi
-              if gh run download "$id" --pattern 'cool-s-rev1-large-firmware-*' --dir build-large; then
-                dir3=$(find build-large -mindepth 1 -maxdepth 1 -type d | head -n 1)
-                cp "$dir3/dfu_application.zip" _site/firmware/latest/dfu_application-rev1-large.zip
-                cp "$dir3/loader.bin" _site/firmware/latest/loader-rev1.bin
-                files=$(jq '. + {"nrf52840-loader": "firmware/latest/dfu_application-rev1-large.zip"}' <<< "$files")
-                loaders=$(jq '. + {"nrf52840-loader": "firmware/latest/loader-rev1.bin"}' <<< "$loaders")
-              fi
-              latest=$(jq --arg sha "$sha" --arg repo "$GH_REPO" --argjson files "$files" \
-                --argjson loaders "$loaders" \
-                '. + {file: "firmware/latest/dfu_application.zip", files: $files, loaders: $loaders, url: "https://github.com/\($repo)/commit/\($sha)"}' \
-                "$dir/version.json")
+              cp "$rev1/dfu_application.zip" _site/firmware/latest/dfu_application-rev1-large.zip
+              cp "$rev1/loader.bin" _site/firmware/latest/loader-rev1.bin
+              cp "$rev2/dfu_application.zip" _site/firmware/latest/dfu_application-rev2.zip
+              cp "$rev2/dfu_fw_loader_installer.zip" _site/firmware/latest/loader-rev2.zip
+              latest=$(jq --arg url "https://github.com/$GH_REPO/commit/$sha" --arg dir firmware/latest '. + {
+                  url: $url,
+                  files: {"nrf52840-loader": "\($dir)/dfu_application-rev1-large.zip", nrf54lm20a: "\($dir)/dfu_application-rev2.zip"},
+                  loaders: {"nrf52840-loader": "\($dir)/loader-rev1.bin", nrf54lm20a: "\($dir)/loader-rev2.zip"}
+                }' "$rev2/version.json")
             fi
           fi
 
           tag=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
-          if [ -n "$tag" ] && gh release download "$tag" --pattern '*-dfu.zip' --dir rel; then
-            file=$(ls rel | head -n 1)
-            mkdir -p _site/firmware/release
-            cp "rel/$file" _site/firmware/release/
-            files=$(jq -n --arg file "firmware/release/$file" '{nrf52840: $file}')
-            # releases from before rev2 have none
-            if gh release download "$tag" --pattern '*-rev2.zip' --dir rel-rev2; then
-              file2=$(ls rel-rev2 | head -n 1)
-              cp "rel-rev2/$file2" _site/firmware/release/
-              files=$(jq --arg file "firmware/release/$file2" '. + {nrf54lm20a: $file}' <<< "$files")
-            fi
-            rel_loaders='{}'
-            if gh release download "$tag" --pattern '*-rev2-loader.zip' --dir rel-loader; then
-              file3=$(ls rel-loader | head -n 1)
-              cp "rel-loader/$file3" _site/firmware/release/
-              rel_loaders=$(jq -n --arg file "firmware/release/$file3" '{nrf54lm20a: $file}')
-            fi
-            # releases from before the large rev1 firmware have none
-            if gh release download "$tag" --pattern '*-rev1-large.zip' --pattern '*-rev1-loader.bin' --dir rel-large; then
-              file4=$(cd rel-large && ls *-rev1-large.zip)
-              file5=$(cd rel-large && ls *-rev1-loader.bin)
-              cp "rel-large/$file4" "rel-large/$file5" _site/firmware/release/
-              files=$(jq --arg file "firmware/release/$file4" '. + {"nrf52840-loader": $file}' <<< "$files")
-              rel_loaders=$(jq --arg file "firmware/release/$file5" '. + {"nrf52840-loader": $file}' <<< "$rel_loaders")
-            fi
+          if [ -n "$tag" ] && gh release download "$tag" --pattern '*-rev1-large.zip' --pattern '*-rev1-loader.bin' \
+            --pattern '*-rev2.zip' --pattern '*-rev2-loader.zip' --dir _site/firmware/release; then
             release=$(gh release view "$tag" --json tagName,name,publishedAt,url | \
-              jq --arg file "firmware/release/$file" --argjson files "$files" --argjson loaders "$rel_loaders" \
-              '{tag: .tagName, version: (.tagName | ltrimstr("v")), name, date: .publishedAt, url, file: $file, files: $files, loaders: $loaders}')
+              jq --arg file "firmware/release/cool-s-firmware-$tag" '{
+                  tag: .tagName, version: (.tagName | ltrimstr("v")), name, date: .publishedAt, url,
+                  files: {"nrf52840-loader": "\($file)-rev1-large.zip", nrf54lm20a: "\($file)-rev2.zip"},
+                  loaders: {"nrf52840-loader": "\($file)-rev1-loader.bin", nrf54lm20a: "\($file)-rev2-loader.zip"}
+                }')
           fi
 
           jq -n --argjson latest "$latest" --argjson release "$release" '{latest: $latest, release: $release}' \
