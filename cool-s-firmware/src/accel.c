@@ -21,6 +21,7 @@
 
 #include <lis2dw12_reg.h>
 
+#include "beat.h"
 #include "script.h"
 
 LOG_MODULE_REGISTER(accel, LOG_LEVEL_INF);
@@ -65,7 +66,7 @@ int accel_read(float g[3])
  *
  * The defaults are commented with their values at 2 g and 400 Hz.
  */
-const struct accel_param_range accel_param_ranges[ACCEL_PARAMS] = {
+const struct param_range accel_param_ranges[ACCEL_PARAMS] = {
 	[ACCEL_SET_TAP_X] = {0, 31, 9},            /* 562 mg */
 	[ACCEL_SET_TAP_Y] = {0, 31, 9},
 	[ACCEL_SET_TAP_Z] = {0, 31, 9},
@@ -103,6 +104,10 @@ static int32_t reg_write(void *handle, uint8_t reg, const uint8_t *data, uint16_
 
 static const stmdev_ctx_t ctx = {.read_reg = reg_read, .write_reg = reg_write};
 
+/* The system's work queue could hold up a beat */
+static K_THREAD_STACK_DEFINE(queue_stack, 2048);
+static struct k_work_q queue;
+
 static atomic_t side = ATOMIC_INIT(ACCEL_SIDE_TOP);
 static atomic_t moving = ATOMIC_INIT(1);
 static bool events_ready;
@@ -122,7 +127,7 @@ static void int1_handler(const struct device *port, struct gpio_callback *cb, ui
 	ARG_UNUSED(cb);
 	ARG_UNUSED(pins);
 	gpio_pin_interrupt_configure_dt(&int1, GPIO_INT_DISABLE);
-	k_work_submit(&read_work);
+	k_work_submit_to_queue(&queue, &read_work);
 }
 
 static atomic_t powered_off;
@@ -194,7 +199,7 @@ static void read_events(struct k_work *work)
 	 */
 	if (lis2dw12_all_sources_get(&ctx, &src) != 0) {
 		LOG_WRN("Could not read the events");
-		k_work_schedule(&rearm_work, K_MSEC(500));
+		k_work_schedule_for_queue(&queue, &rearm_work, K_MSEC(500));
 		return;
 	}
 
@@ -229,7 +234,7 @@ static void read_events(struct k_work *work)
 		}
 	}
 
-	k_work_schedule(&rearm_work, READ_INTERVAL);
+	k_work_schedule_for_queue(&queue, &rearm_work, READ_INTERVAL);
 }
 
 /* the side facing up, until the first 6D event */
@@ -310,7 +315,7 @@ void accel_configure(const uint8_t values[ACCEL_PARAMS])
 	k_mutex_lock(&params_lock, K_FOREVER);
 	memcpy(params, values, sizeof(params));
 	k_mutex_unlock(&params_lock);
-	k_work_submit(&configure_work);
+	k_work_submit_to_queue(&queue, &configure_work);
 }
 
 uint16_t accel_rate(void)
@@ -324,16 +329,19 @@ uint16_t accel_rate(void)
  * FIFO, and the high-passed samples are summed up as an RMS level. accel_read()
  * uses these samples too, as reading the output registers would disturb the FIFO.
  */
-#define LISTEN_RATE 1600
-#define LISTEN_READ_INTERVAL K_MSEC(10)
+#define LISTEN_RATE BEAT_RATE
+#define LISTEN_READ_US 10000
+/* as long as any hit could be a beat */
+#define HIT_READ_US 2500
 /* 1 LSB of the left-justified 14-bit samples at 2 g, in mg */
 #define LSB_MG (0.244f / 4)
 /* 30 Hz high-pass, exp(-2 pi 30 / 1600) */
 #define HIGH_PASS 0.889f
 #define FIFO_DEPTH 32
 
+/* enum accel_listen */
 static atomic_t listening;
-static bool listen_wanted;
+static atomic_t listen_wanted;
 static struct k_spinlock listen_lock;
 /* under listen_lock */
 static float latest_g[3];
@@ -344,43 +352,27 @@ static float last_level;
 static bool skip_first;
 /* the high-pass filters have been initialised */
 static bool primed;
+/* uptime in ticks of the first and the last read, and the samples between them */
+static int64_t first_read;
+static int64_t last_read;
+static uint32_t samples_read;
+/* uptime in ticks to report the next beat at, INT64_MAX if none is expected */
+static int64_t beat_at;
 
 static void listen_read(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(listen_work, listen_read);
 
-static void listen_read(struct k_work *work)
+static void measure_sound(int16_t raw[][3], uint8_t count)
 {
-	ARG_UNUSED(work);
 	static float prev[3], high[3];
-	uint8_t level;
-	int16_t raw[FIFO_DEPTH][3];
-
-	if (!atomic_get(&listening)) {
-		return;
-	}
-	if (lis2dw12_fifo_data_level_get(&ctx, &level) != 0 || level == 0) {
-		k_work_schedule(&listen_work, LISTEN_READ_INTERVAL);
-		return;
-	}
-	level = MIN(level, FIFO_DEPTH);
-	if (reg_read(NULL, LIS2DW12_OUT_X_L, (uint8_t *)raw, level * 6) != 0) {
-		k_work_schedule(&listen_work, LISTEN_READ_INTERVAL);
-		return;
-	}
-
 	float sum = 0.f;
 	float mean[3] = {0};
-	uint8_t first = 0;
 
-	if (skip_first) {
-		skip_first = false;
-		first = 1;
-	}
-	for (uint8_t i = first; i < level; i++) {
+	for (uint8_t i = 0; i < count; i++) {
 		for (int a = 0; a < 3; a++) {
 			float mg = (int16_t)sys_le16_to_cpu(raw[i][a]) * LSB_MG;
 
-			if (i == first && !primed) {
+			if (!primed) {
 				prev[a] = mg;
 				high[a] = 0.f;
 			}
@@ -391,31 +383,129 @@ static void listen_read(struct k_work *work)
 		}
 		primed = true;
 	}
-	uint8_t used = level - first;
 
-	if (used > 0) {
-		k_spinlock_key_t key = k_spin_lock(&listen_lock);
+	k_spinlock_key_t key = k_spin_lock(&listen_lock);
 
-		/* sensor x and y are swapped on the badge */
-		latest_g[0] = mean[1] / used / 1000.f;
-		latest_g[1] = -mean[0] / used / 1000.f;
-		latest_g[2] = mean[2] / used / 1000.f;
-		energy += sum;
-		energy_samples += used;
-		k_spin_unlock(&listen_lock, key);
-	}
-	k_work_schedule(&listen_work, LISTEN_READ_INTERVAL);
+	/* sensor x and y are swapped on the badge */
+	latest_g[0] = mean[1] / count / 1000.f;
+	latest_g[1] = -mean[0] / count / 1000.f;
+	latest_g[2] = mean[2] / count / 1000.f;
+	energy += sum;
+	energy_samples += count;
+	k_spin_unlock(&listen_lock, key);
 }
+
+static int64_t us_to_ticks(int32_t us)
+{
+	return (int64_t)us * CONFIG_SYS_CLOCK_TICKS_PER_SEC / USEC_PER_SEC;
+}
+
+static void report_beat(void)
+{
+	float period = beat_take();
+	/* the sensor's clock is only roughly at its nominal rate */
+	float seconds = k_ticks_to_us_floor64(last_read - first_read) / (float)USEC_PER_SEC;
+
+	script_beat(period > 0 ? 60 * samples_read / seconds / period : 0);
+	beat_at = INT64_MAX;
+}
+
+/* Takes the samples read at that uptime in ticks */
+static void find_beat(const int16_t (*raw)[3], uint8_t count, int64_t at, bool overrun)
+{
+	if (overrun) {
+		int32_t lost = k_ticks_to_us_floor32(at - last_read) / (USEC_PER_SEC / LISTEN_RATE) -
+			       FIFO_DEPTH;
+
+		/* they still count as time */
+		for (int32_t i = 0; i < MIN(lost, LISTEN_RATE); i++) {
+			beat_feed(raw, 1);
+			samples_read++;
+		}
+	}
+	last_read = at;
+	if (first_read == 0) {
+		first_read = at;
+		samples_read = 0;
+	} else {
+		samples_read += count;
+	}
+	if (samples_read > 600 * LISTEN_RATE) {
+		/* the last minutes are enough */
+		first_read += (at - first_read) / 2;
+		samples_read /= 2;
+	}
+	beat_feed(raw, count);
+
+	int32_t due = beat_due();
+
+	beat_at = INT64_MAX;
+	if (due != BEAT_NONE) {
+		/* early enough for the LEDs to change on the beat */
+		beat_at = at + us_to_ticks(due * (int32_t)(USEC_PER_SEC / LISTEN_RATE) -
+					   (int32_t)script_beat_delay());
+		if (k_uptime_ticks() >= beat_at) {
+			report_beat();
+		}
+	}
+}
+
+static void listen_read(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	enum accel_listen what = atomic_get(&listening);
+	lis2dw12_fifo_samples_t fifo;
+	int16_t raw[FIFO_DEPTH][3];
+
+	if (what == ACCEL_LISTEN_OFF) {
+		return;
+	}
+
+	int64_t at = k_uptime_ticks();
+	int64_t next = at + us_to_ticks(LISTEN_READ_US);
+
+	if (what == ACCEL_LISTEN_BEAT && at >= beat_at) {
+		report_beat();
+	}
+	if (lis2dw12_read_reg(&ctx, LIS2DW12_FIFO_SAMPLES, (uint8_t *)&fifo, 1) == 0) {
+		uint8_t count = MIN(fifo.diff, FIFO_DEPTH);
+		uint8_t first = skip_first;
+
+		if (count > first && reg_read(NULL, LIS2DW12_OUT_X_L, (uint8_t *)raw, count * 6) == 0) {
+			skip_first = false;
+			measure_sound(&raw[first], count - first);
+			if (what == ACCEL_LISTEN_BEAT) {
+				find_beat(&raw[first], count - first, at, fifo.fifo_ovr);
+			}
+		}
+	}
+	if (what == ACCEL_LISTEN_BEAT) {
+		next = beat_at == INT64_MAX ? at + us_to_ticks(HIT_READ_US) : MIN(next, beat_at);
+	}
+	k_work_schedule_for_queue(&queue, &listen_work, K_TIMEOUT_ABS_TICKS(next));
+}
+
 static void listen_switch(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	bool on = listen_wanted;
+	enum accel_listen what = atomic_get(&listen_wanted);
+	enum accel_listen before = atomic_get(&listening);
 	int32_t rc = 0;
 
-	if (!events_ready || on == (bool)atomic_get(&listening)) {
+	if (!events_ready || what == before) {
 		return;
 	}
-	if (on) {
+	if (what == ACCEL_LISTEN_BEAT) {
+		beat_reset();
+		beat_at = INT64_MAX;
+		first_read = 0;
+		last_read = k_uptime_ticks();
+	}
+	if (before != ACCEL_LISTEN_OFF && what != ACCEL_LISTEN_OFF) {
+		atomic_set(&listening, what);
+		return;
+	}
+	if (what != ACCEL_LISTEN_OFF) {
 		float g[3];
 
 		if (accel_read(g) == 0) {
@@ -427,22 +517,24 @@ static void listen_switch(struct k_work *work)
 			last_level = 0.f;
 			k_spin_unlock(&listen_lock, key);
 		}
-		atomic_set(&listening, 1);
+		atomic_set(&listening, what);
 		rate = LISTEN_RATE;
 		skip_first = true;
 		primed = false;
+		rc |= lis2dw12_power_mode_set(&ctx, LIS2DW12_HIGH_PERFORMANCE_LOW_NOISE);
 		rc |= lis2dw12_data_rate_set(&ctx, LIS2DW12_XL_ODR_1k6Hz);
 		rc |= apply_params();
 		rc |= lis2dw12_fifo_mode_set(&ctx, LIS2DW12_STREAM_MODE);
-		k_work_schedule(&listen_work, LISTEN_READ_INTERVAL);
+		k_work_schedule_for_queue(&queue, &listen_work, K_USEC(LISTEN_READ_US));
 		LOG_INF("Listening at %d Hz", LISTEN_RATE);
 	} else {
 		k_work_cancel_delayable(&listen_work);
 		rate = DT_PROP(ACCEL_NODE, odr);
 		rc |= lis2dw12_fifo_mode_set(&ctx, LIS2DW12_BYPASS_MODE);
 		rc |= lis2dw12_data_rate_set(&ctx, LIS2DW12_XL_ODR_400Hz);
+		rc |= lis2dw12_power_mode_set(&ctx, LIS2DW12_HIGH_PERFORMANCE);
 		rc |= apply_params();
-		atomic_set(&listening, 0);
+		atomic_set(&listening, ACCEL_LISTEN_OFF);
 		LOG_INF("Stopped listening");
 	}
 	if (rc != 0) {
@@ -451,11 +543,12 @@ static void listen_switch(struct k_work *work)
 }
 static K_WORK_DEFINE(listen_switch_work, listen_switch);
 
-BUILD_ASSERT(DT_PROP(ACCEL_NODE, odr) == 400, "listen_switch() goes back to 400 Hz");
+BUILD_ASSERT(DT_PROP(ACCEL_NODE, odr) == 400 && DT_PROP(ACCEL_NODE, power_mode) == 4 &&
+	     !DT_PROP(ACCEL_NODE, low_noise), "listen_switch() goes back to these");
 
 static bool listening_read(float g[3])
 {
-	if (!atomic_get(&listening)) {
+	if (atomic_get(&listening) == ACCEL_LISTEN_OFF) {
 		return false;
 	}
 	k_spinlock_key_t key = k_spin_lock(&listen_lock);
@@ -465,10 +558,10 @@ static bool listening_read(float g[3])
 	return true;
 }
 
-void accel_listen(bool on)
+void accel_listen(enum accel_listen what)
 {
-	listen_wanted = on;
-	k_work_submit(&listen_switch_work);
+	atomic_set(&listen_wanted, what);
+	k_work_submit_to_queue(&queue, &listen_switch_work);
 }
 
 int accel_sound(float *mg)
@@ -528,6 +621,10 @@ static int setup_events(void)
 	}
 
 	initial_side();
+
+	k_work_queue_init(&queue);
+	k_work_queue_start(&queue, queue_stack, K_THREAD_STACK_SIZEOF(queue_stack), K_PRIO_PREEMPT(0),
+			   &(struct k_work_queue_config){.name = "accel"});
 
 	if (gpio_pin_configure_dt(&int1, GPIO_INPUT) != 0) {
 		LOG_ERR("Could not configure INT1");
@@ -600,9 +697,9 @@ bool accel_state(enum accel_side *side, bool *moving)
 	return false;
 }
 
-void accel_listen(bool on)
+void accel_listen(enum accel_listen what)
 {
-	ARG_UNUSED(on);
+	ARG_UNUSED(what);
 }
 
 int accel_sound(float *mg)

@@ -1979,10 +1979,10 @@ int main(void)
 				k_sleep(K_MSEC(CLAMP(gif_next_frame_at - k_uptime_get(), 1, 20)));
 			}else if(display_state == DISPLAY_LUA || display_state == DISPLAY_PYTHON ||
 				 display_state == DISPLAY_RECEIVED) {
-				if(script_frame(pixels_raw, STRIP_NUM_PIXELS)) {
+				if(script_frame(pixels_raw, STRIP_NUM_PIXELS, K_MSEC(5))) {
 					render();
+					script_frame_shown();
 				}
-				k_sleep(K_MSEC(5));
 			}else{
 				k_sleep(K_MSEC(50));
 			}

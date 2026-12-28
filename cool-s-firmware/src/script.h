@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <zephyr/drivers/led_strip.h>
+#include <zephyr/kernel.h>
 
 #include "accel.h"
 
@@ -59,11 +60,23 @@ void script_input(enum script_button button, bool pressed);
 /* Passes an accelerometer event to the script's motion() */
 void script_motion(enum accel_event event, uint8_t detail);
 
+/* Passes a beat to the script, bpm is 0 if the tempo is not known */
+void script_beat(float bpm);
+
+/* Microseconds from script_beat() until the LEDs usually change */
+uint32_t script_beat_delay(void);
+
 /* Ends the script's script_wait() early */
 void script_wake(void);
 
-/* Copies the latest frame into out, false if there is no new one */
-bool script_frame(struct led_rgb *out, size_t n);
+/*
+ * Copies the latest frame into out, false if there is no new one. Waits before,
+ * unless there is one for a beat.
+ */
+bool script_frame(struct led_rgb *out, size_t n, k_timeout_t wait);
+
+/* The LEDs show that frame now */
+void script_frame_shown(void);
 
 /* Returns whether a script runs, with the last script's path and its error or "" */
 bool script_status(char *path, size_t path_len, char *error, size_t error_len);
@@ -138,6 +151,15 @@ bool script_wait(int64_t deadline);
 
 /* sound() for scripts, listens until the script ends */
 int script_sound(float *mg);
+
+/* Finds the beat until the script ends */
+void script_find_beat(void);
+
+/* Takes the last beat, script_wait() ends early for it. bpm is 0 if the tempo is not known. */
+bool script_next_beat(float *bpm);
+
+/* How far it is from the last beat to the next, 0 to 1. Stays at 1 without a next one. */
+float script_beat_phase(void);
 
 /* ---- colours, packed as 0xRRGGBB ---- */
 

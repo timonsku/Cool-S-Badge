@@ -53,7 +53,7 @@ static bool script_hash_valid;
 static char last_error[160];
 static int load_result;
 static int64_t started_at;
-static bool listening;
+static enum accel_listen listening;
 static atomic_t stop_requested;
 static atomic_t running;
 
@@ -62,6 +62,8 @@ static K_SEM_DEFINE(loaded_sem, 0, 1);
 static K_SEM_DEFINE(idle_sem, 0, 1);
 /* wakes script_wait() early */
 static K_SEM_DEFINE(wake_sem, 0, 1);
+/* a frame for a beat, others wait for the next look at them */
+static K_SEM_DEFINE(beat_sem, 0, 1);
 
 struct input_event_msg {
 	uint32_t at; /* uptime in ms when it happened */
@@ -102,6 +104,22 @@ static const char *const side_names[] = {
 	[ACCEL_SIDE_FRONT] = "front",
 	[ACCEL_SIDE_BACK] = "back",
 };
+
+/* a single hit fades out this quickly, as if a beat came after it */
+#define HIT_BPM 120
+/* longer is not the script's reaction to the beat */
+#define BEAT_DELAY_MAX_US 100000
+
+/* under shown_lock, times are the uptime in ticks, 0 for none */
+static struct {
+	bool waiting;
+	float bpm;
+	int64_t at;
+	/* the beat the script draws, and that the last frame shows */
+	int64_t drawn;
+	int64_t shown;
+} beat;
+static uint32_t beat_delay_us = 10000;
 
 /* ---- for the engines ---- */
 
@@ -220,7 +238,16 @@ void script_show(void)
 	k_spinlock_key_t key = k_spin_lock(&shown_lock);
 	memcpy(shown, script_canvas, sizeof(shown));
 	shown_fresh = true;
+	bool for_beat = beat.drawn != 0;
+
+	if (for_beat) {
+		beat.shown = beat.drawn;
+		beat.drawn = 0;
+	}
 	k_spin_unlock(&shown_lock, key);
+	if (for_beat) {
+		k_sem_give(&beat_sem);
+	}
 }
 
 void script_failed(const char *what, const char *message)
@@ -282,13 +309,53 @@ bool script_wait(int64_t deadline)
 	return true;
 }
 
+static void listen(enum accel_listen what)
+{
+	if (what > listening) {
+		listening = what;
+		accel_listen(what);
+	}
+}
+
 int script_sound(float *mg)
 {
-	if (!listening) {
-		listening = true;
-		accel_listen(true);
-	}
+	listen(ACCEL_LISTEN_SOUND);
 	return accel_sound(mg);
+}
+
+void script_find_beat(void)
+{
+	listen(ACCEL_LISTEN_BEAT);
+}
+
+bool script_next_beat(float *bpm)
+{
+	k_spinlock_key_t key = k_spin_lock(&shown_lock);
+	bool waiting = beat.waiting;
+
+	if (waiting) {
+		beat.waiting = false;
+		beat.drawn = beat.at;
+		*bpm = beat.bpm;
+	}
+	k_spin_unlock(&shown_lock, key);
+	return waiting;
+}
+
+float script_beat_phase(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&shown_lock);
+	int64_t at = beat.at;
+	float bpm = beat.bpm > 0 ? beat.bpm : HIT_BPM;
+	k_spin_unlock(&shown_lock, key);
+
+	if (at == 0) {
+		return 1;
+	}
+	/* the frame comes as late as the beat came early */
+	float seconds = k_ticks_to_us_floor64(k_uptime_ticks() - at) / (float)USEC_PER_SEC;
+
+	return MIN(seconds * bpm / 60, 1.f);
 }
 
 uint8_t script_channel(float v)
@@ -423,9 +490,9 @@ static void thread_main(void *p1, void *p2, void *p3)
 
 		script_engine->run(script_path);
 
-		if (listening) {
-			listening = false;
-			accel_listen(false);
+		if (listening != ACCEL_LISTEN_OFF) {
+			listening = ACCEL_LISTEN_OFF;
+			accel_listen(listening);
 		}
 		atomic_set(&running, 0);
 		k_sem_give(&idle_sem);
@@ -453,6 +520,25 @@ void script_motion(enum accel_event event, uint8_t detail)
 	if (atomic_get(&running) && k_msgq_put(&motion_queue, &msg, K_NO_WAIT) == 0) {
 		k_sem_give(&wake_sem);
 	}
+}
+
+void script_beat(float bpm)
+{
+	if (!atomic_get(&running)) {
+		return;
+	}
+	k_spinlock_key_t key = k_spin_lock(&shown_lock);
+
+	beat.waiting = true;
+	beat.bpm = bpm;
+	beat.at = k_uptime_ticks();
+	k_spin_unlock(&shown_lock, key);
+	k_sem_give(&wake_sem);
+}
+
+uint32_t script_beat_delay(void)
+{
+	return beat_delay_us;
 }
 
 static void forget_hash(void)
@@ -504,6 +590,7 @@ static int start(const struct script_engine *engine, const char *path, const uin
 	k_spinlock_key_t key = k_spin_lock(&shown_lock);
 	strcpy(script_path, path);
 	shown_fresh = false;
+	memset(&beat, 0, sizeof(beat));
 	last_error[0] = '\0';
 	k_spin_unlock(&shown_lock, key);
 	atomic_set(&stop_requested, 0);
@@ -561,16 +648,36 @@ bool script_status(char *path, size_t path_len, char *error, size_t error_len)
 	return atomic_get(&running);
 }
 
-bool script_frame(struct led_rgb *out, size_t n)
+/* the beat the frame being displayed shows */
+static int64_t displayed_beat;
+
+bool script_frame(struct led_rgb *out, size_t n, k_timeout_t wait)
 {
 	bool fresh;
+
+	k_sem_take(&beat_sem, wait);
 	k_spinlock_key_t key = k_spin_lock(&shown_lock);
 
 	fresh = shown_fresh;
 	if (fresh) {
 		memcpy(out, shown, MIN(n, (size_t)SCRIPT_LEDS) * sizeof(*out));
 		shown_fresh = false;
+		displayed_beat = beat.shown;
+		beat.shown = 0;
 	}
 	k_spin_unlock(&shown_lock, key);
 	return fresh;
+}
+
+void script_frame_shown(void)
+{
+	if (displayed_beat == 0) {
+		return;
+	}
+	uint32_t took = k_ticks_to_us_floor32(k_uptime_ticks() - displayed_beat);
+
+	displayed_beat = 0;
+	if (took < BEAT_DELAY_MAX_US) {
+		beat_delay_us += ((int32_t)took - (int32_t)beat_delay_us) / 4;
+	}
 }

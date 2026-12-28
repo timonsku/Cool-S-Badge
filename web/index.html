@@ -643,7 +643,7 @@ def frame():
                    aria-controls="settings-motion" aria-describedby="settings-advanced-hint">
             <span>Show advanced settings</span>
           </label>
-          <p id="settings-advanced-hint" class="hint">Fine-tunes the accelerometer for scripts that react to motion. The defaults work for most of them.</p>
+          <p id="settings-advanced-hint" class="hint">Fine-tunes the accelerometer for scripts that react to motion or to the beat of music. The defaults work for most of them.</p>
         </div>
         <div id="settings-motion" hidden>
           <h3>Motion</h3>
@@ -653,6 +653,14 @@ def frame():
           </p>
           <div id="settings-accel" class="accel-settings"></div>
           <button id="settings-accel-reset" type="button" disabled>Use the defaults</button>
+          <div id="settings-beat-section" hidden>
+            <h3>Beat detection</h3>
+            <p class="hint">
+              How scripts with beat() find the beat of music. You can change this while such a script runs and see what it does.
+            </p>
+            <div id="settings-beat" class="accel-settings"></div>
+            <button id="settings-beat-reset" type="button" disabled>Use the defaults</button>
+          </div>
         </div>
       </div>
     </section>

@@ -35,6 +35,30 @@ const ACCEL = [
     text: (v, hz) => (v ? `${((512 * v) / hz).toFixed(1)} s` : ms(16, hz)) },
 ];
 
+// Beat detection settings, in the order of enum beat_param in beat.h
+const BPM_GAP = 10;
+const BEAT = [
+  { group: 'Tempo', label: 'Slowest', min: 70, max: 150, text: (v) => `${v} bpm` },
+  { label: 'Fastest', min: 80, max: 200, text: (v) => `${v} bpm`,
+    hint: 'Narrow this down if the badge follows your music at twice or half its tempo.' },
+  { label: 'Certainty needed to follow a tempo', min: 1, max: 10, text: (v) => `${v * 10} %`,
+    hint: 'Higher avoids wrong beats, lower finds the tempo sooner and in more kinds of music.' },
+  { label: 'Keep going through breaks', min: 0, max: 10, text: (v) => (v ? `${v} s longer` : 'Off'),
+    hint: 'Goes on at the last tempo while the drums pause, but also after the music has ended.' },
+  { group: 'Movement', label: 'Ignore movement', min: 0, max: 10, text: (v) => (v ? `${v * 10} %` : 'Off'),
+    hint: 'Raise this if dancing with the badge causes wrong beats. Lower it if the badge misses quiet music while you move.' },
+  { group: 'Beats', label: 'Show beats earlier or later', min: 0, max: 20,
+    text: (v) => (v === 10 ? 'On the beat' : `${Math.abs(v - 10) * 5} ms ${v < 10 ? 'earlier' : 'later'}`) },
+  { label: 'Weakest single hit', min: 4, max: 31, text: (v) => (v < 31 ? `${v} mg` : 'Off'),
+    hint: 'Until the tempo is known, every hit at least this strong counts as a beat.' },
+];
+
+// Lists of sliders by their field of settings(), which holds one byte for each
+const SLIDERS = {
+  accel: { list: ACCEL, name: 'motion' },
+  beat: { list: BEAT, name: 'beat detection' },
+};
+
 // Switches by their field of settings()
 const SWITCHES = {
   chaos_comm: '#settings-chaos-comm',
@@ -111,8 +135,8 @@ function show() {
   $('#settings-name').value = known ? settings.name : '';
   $('#settings-name').placeholder = known ? settings.default : '';
   $('#settings-name').maxLength = nameMax();
-  if (known && settings.accel) {
-    ACCEL.forEach((_, i) => { $(`#settings-accel-${i}`).value = settings.accel[i] ?? ACCEL[i].min; });
+  for (const [field, { list }] of Object.entries(SLIDERS)) {
+    if (known && settings[field]) list.forEach(({ min }, i) => { slider(field, i).value = settings[field][i] ?? min; });
   }
   for (const [field, id] of Object.entries(SWITCHES)) $(id).checked = Boolean(settings?.[field]);
   showBlocked();
@@ -150,34 +174,52 @@ async function blockFile(file) {
   await changeBlocked(() => app.badge.blockScript(deviceName(file.name, 'py'), hash));
 }
 
-const accelValues = () => Uint8Array.from(ACCEL, (_, i) => Number($(`#settings-accel-${i}`).value));
+const slider = (field, i) => $(`#settings-${field}-${i}`);
 
-async function saveAccel(values) {
+// No values reset them all.
+async function saveSliders(field, values = new Uint8Array()) {
   try {
-    await app.badge.setSettings({ accel: values });
-    if (values.length) settings.accel = values;
+    await app.badge.setSettings({ [field]: values });
+    if (values.length) settings[field] = values;
     else await loadSettings();
   } catch (error) {
-    if (app.smp.connected) notify(`Could not change the motion settings: ${error.message}`, 'error');
+    if (app.smp.connected) notify(`Could not change the ${SLIDERS[field].name} settings: ${error.message}`, 'error');
     show();
   }
 }
 
-function setupAccel() {
+function setupSliders(field) {
+  const { list } = SLIDERS[field];
   const rows = [];
-  ACCEL.forEach(({ group, label, min, max }, i) => {
+  list.forEach(({ group, label, min, max, hint }, i) => {
     if (group) rows.push(el('h4', { textContent: group }));
-    const input = el('input', { id: `settings-accel-${i}`, type: 'range', min, max, step: 1, value: min,
-      disabled: true, autocomplete: 'off' });
-    rows.push(el('label', { htmlFor: input.id, textContent: label }),
-      el('div', { className: 'slider' }, input, el('output', { id: `settings-accel-${i}-value`, htmlFor: input.id })));
+    const id = `settings-${field}-${i}`;
+    const input = el('input', { id, type: 'range', min, max, step: 1, value: min, disabled: true, autocomplete: 'off' });
+    rows.push(el('label', { htmlFor: id, textContent: label }),
+      el('div', { className: 'slider' }, input, el('output', { id: `${id}-value`, htmlFor: id })));
+    if (hint) {
+      rows.push(el('p', { id: `${id}-hint`, className: 'hint', textContent: hint }));
+      input.setAttribute('aria-describedby', `${id}-hint`);
+    }
     input.addEventListener('input', update);
     // only when released
-    input.addEventListener('change', () => saveAccel(accelValues()));
+    input.addEventListener('change', () => saveSliders(field, Uint8Array.from(list, (_, n) => Number(slider(field, n).value))));
   });
-  $('#settings-accel').replaceChildren(...rows);
-  $('#settings-advanced-show').addEventListener('change', update);
-  $('#settings-accel-reset').addEventListener('click', () => saveAccel(new Uint8Array()));
+  $(`#settings-${field}`).replaceChildren(...rows);
+  $(`#settings-${field}-reset`).addEventListener('click', () => saveSliders(field));
+}
+
+// The slowest and the fastest tempo push each other.
+function setupTempo() {
+  const [slowest, fastest] = [slider('beat', 0), slider('beat', 1)];
+  slowest.addEventListener('input', () => {
+    fastest.value = Math.max(Number(fastest.value), Number(slowest.value) + BPM_GAP);
+    update();
+  });
+  fastest.addEventListener('input', () => {
+    slowest.value = Math.min(Number(slowest.value), Number(fastest.value) - BPM_GAP);
+    update();
+  });
 }
 
 function update() {
@@ -188,9 +230,9 @@ function update() {
   $('#settings-disconnected').hidden = app.ready;
   $('#settings-board').textContent = app.ready && app.soc ? (LAYOUTS[app.target]?.name ?? app.target) : '–';
 
-  const slider = $('#settings-brightness');
-  slider.disabled = !connected;
-  $('#settings-brightness-value').textContent = connected ? `${slider.value} %` : '–';
+  const brightness = $('#settings-brightness');
+  brightness.disabled = !connected;
+  $('#settings-brightness-value').textContent = connected ? `${brightness.value} %` : '–';
   $('#settings-brightness-hint').textContent = legacy()
     ? 'This firmware cannot report its brightness, so the slider starts at the default.'
     : 'The badge changes right away and saves the brightness a few seconds after you stop.';
@@ -198,14 +240,15 @@ function update() {
   const hasAccel = known && Boolean(settings.accel);
   $('#settings-advanced').hidden = !hasAccel;
   $('#settings-motion').hidden = !$('#settings-advanced-show').checked;
-  if (hasAccel) {
+  $('#settings-beat-section').hidden = !(known && settings.beat);
+  for (const [field, { list }] of Object.entries(SLIDERS)) {
+    if (!known || !settings[field]) continue;
     const hz = settings.accel_rate || 400;
-    ACCEL.forEach(({ text }, i) => {
-      const slider = $(`#settings-accel-${i}`);
-      slider.disabled = !app.ready || app.busy;
-      $(`#settings-accel-${i}-value`).textContent = text(Number(slider.value), hz);
+    list.forEach(({ text }, i) => {
+      slider(field, i).disabled = !app.ready || app.busy;
+      $(`#settings-${field}-${i}-value`).textContent = text(Number(slider(field, i).value), hz);
     });
-    $('#settings-accel-reset').disabled = !app.ready || app.busy;
+    $(`#settings-${field}-reset`).disabled = !app.ready || app.busy;
   }
 
   $('#settings-chaos').hidden = !hasChaosComm();
@@ -271,11 +314,13 @@ export async function offerName() {
 }
 
 export function setupSettings() {
-  setupAccel();
-  const slider = $('#settings-brightness');
-  slider.addEventListener('input', () => {
-    $('#settings-brightness-value').textContent = `${slider.value} %`;
-    brightnessWanted = Number(slider.value);
+  for (const field of Object.keys(SLIDERS)) setupSliders(field);
+  setupTempo();
+  $('#settings-advanced-show').addEventListener('change', update);
+  const brightness = $('#settings-brightness');
+  brightness.addEventListener('input', () => {
+    $('#settings-brightness-value').textContent = `${brightness.value} %`;
+    brightnessWanted = Number(brightness.value);
     sendBrightness();
   });
 

@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "param_range.h"
+
 /*
  * Acceleration in g, gravity included. As worn, x points right, y up and z out of
  * the front. Returns -ENODEV without an accelerometer.
@@ -65,24 +67,7 @@ enum accel_param {
 	ACCEL_PARAMS,
 };
 
-struct accel_param_range {
-	uint8_t min;
-	uint8_t max;
-	uint8_t def;
-};
-
-#ifdef CONFIG_BADGE_ACCEL
-extern const struct accel_param_range accel_param_ranges[ACCEL_PARAMS];
-/*
- * Starts or stops measuring sound as vibration of the badge. Raises the sample
- * rate, which shortens the longest possible tap and quiet times.
- */
-void accel_listen(bool on);
-
-/* RMS vibration above 30 Hz in mg since the last call */
-int accel_sound(float *mg);
-
-#endif
+extern const struct param_range accel_param_ranges[ACCEL_PARAMS];
 
 /* data rate in Hz, 0 without an accelerometer */
 uint16_t accel_rate(void);
@@ -90,8 +75,19 @@ uint16_t accel_rate(void);
 /* Applies the settings, values are not checked */
 void accel_configure(const uint8_t values[ACCEL_PARAMS]);
 
-void accel_listen(bool on);
+enum accel_listen {
+	ACCEL_LISTEN_OFF,
+	ACCEL_LISTEN_SOUND, /* for accel_sound() */
+	ACCEL_LISTEN_BEAT,  /* also calls script_beat() on the beat */
+};
 
+/*
+ * Measures sound as vibration of the badge. Raises the sample rate, which
+ * shortens the longest possible tap and quiet times.
+ */
+void accel_listen(enum accel_listen what);
+
+/* RMS vibration above 30 Hz in mg since the last call */
 int accel_sound(float *mg);
 
 /*

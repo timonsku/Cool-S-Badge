@@ -1,7 +1,7 @@
 /*
  * Settings storage. The file is a CBOR map:
  *   {"brightness": 0..100, "name": tstr, "default_file": tstr, "accel": bstr,
- *    "fast_charging": bool, "charging_led": bool, "chaos_comm": bool,
+ *    "beat": bstr, "fast_charging": bool, "charging_led": bool, "chaos_comm": bool,
  *    "receive_scripts": bool, "blocked_scripts": [[name tstr, SHA-256 bstr], ...]}
  * Unknown keys are skipped and missing ones keep their default.
  */
@@ -144,7 +144,7 @@ static void save(struct k_work *work)
 	badge_settings_get(&s);
 
 	ZCBOR_STATE_E(zse, 3, buf, sizeof(buf), 1);
-	bool ok = zcbor_map_start_encode(zse, 9) &&
+	bool ok = zcbor_map_start_encode(zse, 10) &&
 		  zcbor_tstr_put_lit(zse, "brightness") && zcbor_uint32_put(zse, s.brightness) &&
 		  zcbor_tstr_put_lit(zse, "name") && zcbor_tstr_put_term(zse, s.name, sizeof(s.name)) &&
 		  zcbor_tstr_put_lit(zse, "default_file") &&
@@ -152,6 +152,8 @@ static void save(struct k_work *work)
 #ifdef CONFIG_BADGE_ACCEL
 		  zcbor_tstr_put_lit(zse, "accel") &&
 		  zcbor_bstr_encode_ptr(zse, (const char *)s.accel, sizeof(s.accel)) &&
+		  zcbor_tstr_put_lit(zse, "beat") &&
+		  zcbor_bstr_encode_ptr(zse, (const char *)s.beat, sizeof(s.beat)) &&
 #endif
 #ifdef CONFIG_BADGE_FUEL_GAUGE
 		  zcbor_tstr_put_lit(zse, "fast_charging") && zcbor_bool_put(zse, s.fast_charging) &&
@@ -163,7 +165,7 @@ static void save(struct k_work *work)
 		  zcbor_bool_put(zse, s.receive_scripts) &&
 		  zcbor_tstr_put_lit(zse, "blocked_scripts") && encode_blocked(zse) &&
 #endif
-		  zcbor_map_end_encode(zse, 9);
+		  zcbor_map_end_encode(zse, 10);
 	if (!ok) {
 		LOG_ERR("Could not encode the settings");
 		return;
@@ -204,6 +206,7 @@ static int load_cbor(void)
 	struct zcbor_string name = { 0 };
 	struct zcbor_string file = { 0 };
 	struct zcbor_string accel = { 0 };
+	struct zcbor_string beat = { 0 };
 	bool fast_charging = settings.fast_charging;
 	bool charging_led = settings.charging_led;
 	bool chaos_comm = settings.chaos_comm;
@@ -220,6 +223,7 @@ static int load_cbor(void)
 		ZCBOR_MAP_DECODE_KEY_DECODER("name", zcbor_tstr_decode, &name),
 		ZCBOR_MAP_DECODE_KEY_DECODER("default_file", zcbor_tstr_decode, &file),
 		ZCBOR_MAP_DECODE_KEY_DECODER("accel", zcbor_bstr_decode, &accel),
+		ZCBOR_MAP_DECODE_KEY_DECODER("beat", zcbor_bstr_decode, &beat),
 		ZCBOR_MAP_DECODE_KEY_DECODER("fast_charging", zcbor_bool_decode, &fast_charging),
 		ZCBOR_MAP_DECODE_KEY_DECODER("charging_led", zcbor_bool_decode, &charging_led),
 		ZCBOR_MAP_DECODE_KEY_DECODER("chaos_comm", zcbor_bool_decode, &chaos_comm),
@@ -247,6 +251,10 @@ static int load_cbor(void)
 	if (accel.value && badge_accel_valid(accel.value, accel.len)) {
 		memcpy(settings.accel, accel.value, accel.len);
 	}
+	beat.len = MIN(beat.len, BEAT_PARAMS);
+	if (beat.value && badge_beat_valid(beat.value, beat.len)) {
+		memcpy(settings.beat, beat.value, beat.len);
+	}
 	settings.fast_charging = fast_charging;
 	settings.charging_led = charging_led;
 	settings.chaos_comm = chaos_comm;
@@ -256,24 +264,45 @@ static int load_cbor(void)
 
 #ifdef CONFIG_BADGE_ACCEL
 
-bool badge_accel_valid(const uint8_t *values, size_t len)
+static bool params_valid(const struct param_range *ranges, size_t count, const uint8_t *values,
+			 size_t len)
 {
-	if (len > ACCEL_PARAMS) {
+	if (len > count) {
 		return false;
 	}
 	for (size_t i = 0; i < len; i++) {
-		if (values[i] < accel_param_ranges[i].min || values[i] > accel_param_ranges[i].max) {
+		if (values[i] < ranges[i].min || values[i] > ranges[i].max) {
 			return false;
 		}
 	}
 	return true;
 }
 
-static void accel_defaults(uint8_t *values)
+static void params_default(const struct param_range *ranges, size_t count, uint8_t *values)
 {
-	for (size_t i = 0; i < ACCEL_PARAMS; i++) {
-		values[i] = accel_param_ranges[i].def;
+	for (size_t i = 0; i < count; i++) {
+		values[i] = ranges[i].def;
 	}
+}
+
+/* The first values, or all defaults if len is 0. Copies the result to now. */
+static void params_set(const struct param_range *ranges, size_t count, uint8_t *params,
+		       const uint8_t *values, size_t len, uint8_t *now)
+{
+	k_mutex_lock(&settings_lock, K_FOREVER);
+	if (len == 0) {
+		params_default(ranges, count, params);
+	} else {
+		memcpy(params, values, len);
+	}
+	memcpy(now, params, count);
+	k_mutex_unlock(&settings_lock);
+	changed();
+}
+
+bool badge_accel_valid(const uint8_t *values, size_t len)
+{
+	return params_valid(accel_param_ranges, ACCEL_PARAMS, values, len);
 }
 
 int badge_settings_set_accel(const uint8_t *values, size_t len)
@@ -283,17 +312,38 @@ int badge_settings_set_accel(const uint8_t *values, size_t len)
 	if (!badge_accel_valid(values, len)) {
 		return -EINVAL;
 	}
-	k_mutex_lock(&settings_lock, K_FOREVER);
-	if (len == 0) {
-		accel_defaults(settings.accel);
-	} else {
-		memcpy(settings.accel, values, len);
-	}
-	memcpy(now, settings.accel, sizeof(now));
-	k_mutex_unlock(&settings_lock);
-	changed();
+	params_set(accel_param_ranges, ACCEL_PARAMS, settings.accel, values, len, now);
 	accel_configure(now);
 	return 0;
+}
+
+bool badge_beat_valid(const uint8_t *values, size_t len)
+{
+	return params_valid(beat_param_ranges, BEAT_PARAMS, values, len);
+}
+
+int badge_settings_set_beat(const uint8_t *values, size_t len)
+{
+	uint8_t now[BEAT_PARAMS];
+
+	if (!badge_beat_valid(values, len)) {
+		return -EINVAL;
+	}
+	params_set(beat_param_ranges, BEAT_PARAMS, settings.beat, values, len, now);
+	beat_configure(now);
+	return 0;
+}
+
+static void default_params(void)
+{
+	params_default(accel_param_ranges, ACCEL_PARAMS, settings.accel);
+	params_default(beat_param_ranges, BEAT_PARAMS, settings.beat);
+}
+
+static void apply_params(void)
+{
+	accel_configure(settings.accel);
+	beat_configure(settings.beat);
 }
 
 #else
@@ -304,16 +354,32 @@ bool badge_accel_valid(const uint8_t *values, size_t len)
 	return len == 0;
 }
 
-static void accel_defaults(uint8_t *values)
-{
-	ARG_UNUSED(values);
-}
-
 int badge_settings_set_accel(const uint8_t *values, size_t len)
 {
 	ARG_UNUSED(values);
 	ARG_UNUSED(len);
 	return -ENOTSUP;
+}
+
+bool badge_beat_valid(const uint8_t *values, size_t len)
+{
+	ARG_UNUSED(values);
+	return len == 0;
+}
+
+int badge_settings_set_beat(const uint8_t *values, size_t len)
+{
+	ARG_UNUSED(values);
+	ARG_UNUSED(len);
+	return -ENOTSUP;
+}
+
+static void default_params(void)
+{
+}
+
+static void apply_params(void)
+{
 }
 
 #endif
@@ -391,10 +457,10 @@ void badge_settings_load_charging(void)
 
 void badge_settings_load(void)
 {
-	accel_defaults(settings.accel);
+	default_params();
 	int rc = load_cbor();
 
-	accel_configure(settings.accel);
+	apply_params();
 	apply_charging_led();
 	apply_fast_charging();
 	if (rc == 0) {

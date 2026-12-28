@@ -19,10 +19,10 @@
  *                                     unless it failed
  *  10 write  {}                   {}  restart and erase all storage, settings included
  *  11 read   {}                   {brightness, name, default, max, default_file, path_max,
- *                                     accel?, accel_rate?, fast_charging?, charging_led?,
- *                                     chaos_comm?, receive_scripts?}
- *  12 write  {brightness?, name?, default_file?, accel?, fast_charging?, charging_led?,
- *             chaos_comm?, receive_scripts?}
+ *                                     accel?, accel_rate?, beat?, fast_charging?,
+ *                                     charging_led?, chaos_comm?, receive_scripts?}
+ *  12 write  {brightness?, name?, default_file?, accel?, beat?, fast_charging?,
+ *             charging_led?, chaos_comm?, receive_scripts?}
  *                                 {}  any of them, see badge_settings.h
  *  13 read   {}                   {usb, mv?, percent?}  the battery, see battery.h; mv and
  *                                     percent only off USB, once there is a reading
@@ -34,7 +34,7 @@
  *  19 write  {hash}               {}  unblock it
  *
  * brightness is in percent, name is the Bluetooth name after "LED_BLE_" and
- * accel as in accel.h. name and accel reset to their default if empty.
+ * accel as in accel.h, beat as in beat.h. Those and name reset to their default if empty.
  * default_file is relative to the root, "" for the first file there is.
  * fast_charging and charging_led are booleans, on rev2 only. chaos_comm and
  * receive_scripts are too, on rev2 and rev1's large firmware, as are 17 to 19.
@@ -579,7 +579,9 @@ static int media_settings(struct smp_streamer *ctxt)
 #ifdef CONFIG_BADGE_ACCEL
 	ok = ok && zcbor_tstr_put_lit(zse, "accel") &&
 	     zcbor_bstr_encode_ptr(zse, (const char *)s.accel, sizeof(s.accel)) &&
-	     zcbor_tstr_put_lit(zse, "accel_rate") && zcbor_uint32_put(zse, accel_rate());
+	     zcbor_tstr_put_lit(zse, "accel_rate") && zcbor_uint32_put(zse, accel_rate()) &&
+	     zcbor_tstr_put_lit(zse, "beat") &&
+	     zcbor_bstr_encode_ptr(zse, (const char *)s.beat, sizeof(s.beat));
 #endif
 #ifdef CONFIG_BADGE_FUEL_GAUGE
 	ok = ok && zcbor_tstr_put_lit(zse, "fast_charging") && zcbor_bool_put(zse, s.fast_charging) &&
@@ -598,6 +600,7 @@ static int media_settings_set(struct smp_streamer *ctxt)
 	struct zcbor_string name = { 0 };
 	struct zcbor_string file = { 0 };
 	struct zcbor_string accel = { 0 };
+	struct zcbor_string beat = { 0 };
 	uint32_t brightness = 0;
 	bool fast_charging = false;
 	bool charging_led = false;
@@ -615,6 +618,7 @@ static int media_settings_set(struct smp_streamer *ctxt)
 		ZCBOR_MAP_DECODE_KEY_DECODER("chaos_comm", zcbor_bool_decode, &chaos_comm),
 		ZCBOR_MAP_DECODE_KEY_DECODER("receive_scripts", zcbor_bool_decode,
 					     &receive_scripts),
+		ZCBOR_MAP_DECODE_KEY_DECODER("beat", zcbor_bstr_decode, &beat),
 	};
 
 	if (zcbor_map_decode_bulk(ctxt->reader->zs, fields, ARRAY_SIZE(fields), &decoded)) {
@@ -626,7 +630,7 @@ static int media_settings_set(struct smp_streamer *ctxt)
 	    (fields[2].found && !badge_path_valid(file.value, file.len))) {
 		return MGMT_ERR_EINVAL;
 	}
-	if (fields[3].found && !IS_ENABLED(CONFIG_BADGE_ACCEL)) {
+	if ((fields[3].found || fields[8].found) && !IS_ENABLED(CONFIG_BADGE_ACCEL)) {
 		return MGMT_ERR_ENOTSUP;
 	}
 	if ((fields[4].found || fields[5].found) && !IS_ENABLED(CONFIG_BADGE_FUEL_GAUGE)) {
@@ -635,7 +639,8 @@ static int media_settings_set(struct smp_streamer *ctxt)
 	if ((fields[6].found || fields[7].found) && !IS_ENABLED(CONFIG_BADGE_CHAOS_COMM)) {
 		return MGMT_ERR_ENOTSUP;
 	}
-	if (fields[3].found && !badge_accel_valid(accel.value, accel.len)) {
+	if ((fields[3].found && !badge_accel_valid(accel.value, accel.len)) ||
+	    (fields[8].found && !badge_beat_valid(beat.value, beat.len))) {
 		return MGMT_ERR_EINVAL;
 	}
 	if (fields[0].found) {
@@ -664,6 +669,9 @@ static int media_settings_set(struct smp_streamer *ctxt)
 		badge_settings_set_receive_scripts(receive_scripts);
 	}
 #endif
+	if (fields[8].found) {
+		badge_settings_set_beat(beat.value, beat.len);
+	}
 
 	return MGMT_ERR_EOK;
 }

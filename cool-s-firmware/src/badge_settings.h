@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "accel.h"
+#include "beat.h"
 #include "script.h"
 
 #define SETTINGS_PATH "/lfs1/settings.cbor"
@@ -29,6 +30,8 @@ struct badge_settings {
 	char default_file[BADGE_PATH_MAX + 1];
 	/* event settings, see accel.h (rev2 only) */
 	uint8_t accel[ACCEL_PARAMS];
+	/* beat detection, see beat.h (rev2 only) */
+	uint8_t beat[BEAT_PARAMS];
 	/* rev2 only */
 	bool fast_charging;
 	bool charging_led;
@@ -68,11 +71,13 @@ int badge_settings_set_name(const char *name, size_t len);
 int badge_settings_set_default(const char *path, size_t len);
 
 /*
- * Fewer than ACCEL_PARAMS values change only the first ones, none resets all to
- * their defaults. Setting them returns -ENOTSUP without an accelerometer.
+ * Fewer than ACCEL_PARAMS or BEAT_PARAMS values change only the first ones, none
+ * resets all to their defaults. Setting them returns -ENOTSUP without an accelerometer.
  */
 bool badge_accel_valid(const uint8_t *values, size_t len);
 int badge_settings_set_accel(const uint8_t *values, size_t len);
+bool badge_beat_valid(const uint8_t *values, size_t len);
+int badge_settings_set_beat(const uint8_t *values, size_t len);
 
 /* Return -ENOTSUP on rev1 */
 int badge_settings_set_fast_charging(bool fast);

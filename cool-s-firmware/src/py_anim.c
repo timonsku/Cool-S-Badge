@@ -38,6 +38,8 @@ LOG_MODULE_REGISTER(py_anim, LOG_LEVEL_INF);
 
 /* prevents nested callbacks like input() */
 static bool in_callback;
+/* there was a beat, so frame() is called at once */
+static bool frame_due;
 /* what the script's nearby() was last called with */
 static int badges_nearby;
 static int closest_proximity;
@@ -204,6 +206,26 @@ static void callback(mp_obj_t fun, size_t n_args, const mp_obj_t *args)
 	check_stop();
 }
 
+/* Calls the script's beat() */
+static void dispatch_beat(void)
+{
+	mp_obj_t beat = get_callback(MP_QSTR_beat);
+	float bpm;
+
+	if (beat != MP_OBJ_NULL) {
+		script_find_beat();
+	}
+	if (!script_next_beat(&bpm)) {
+		return;
+	}
+	frame_due = true;
+	if (beat != MP_OBJ_NULL) {
+		mp_obj_t arg = bpm > 0 ? mp_obj_new_float(bpm) : mp_const_none;
+
+		callback(beat, 1, &arg);
+	}
+}
+
 static mp_obj_t new_badge(const bt_addr_le_t *addr);
 
 /* Calls the script's nearby() for changes, and receive() for one message */
@@ -249,6 +271,7 @@ static void dispatch_events(void)
 	if (in_callback) {
 		return;
 	}
+	dispatch_beat();
 	while (script_next_event(&event)) {
 		mp_obj_t fun = get_global(event.motion ? MP_QSTR_motion : MP_QSTR_input);
 		mp_obj_t args[3] = {str_or_none(event.name)};
@@ -278,6 +301,16 @@ static void wait_until(int64_t deadline)
 		check_stop();
 		dispatch_events();
 	} while (script_wait(deadline));
+}
+
+/* sleeps until the deadline or a beat */
+static void wait_for_frame(int64_t deadline)
+{
+	frame_due = false;
+	do {
+		check_stop();
+		dispatch_events();
+	} while (!frame_due && script_wait(deadline));
 }
 
 void mp_hal_delay_ms(mp_uint_t ms)
@@ -422,6 +455,17 @@ static mp_obj_t py_sound(void)
 	return script_sound(&mg) < 0 ? mp_const_none : mp_obj_new_float(mg);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(py_sound_obj, py_sound);
+
+/*
+ * beat_phase(): 0 on the beat to 1 before the next, 1 if there is none. The first
+ * call starts listening.
+ */
+static mp_obj_t py_beat_phase(void)
+{
+	script_find_beat();
+	return mp_obj_new_float(script_beat_phase());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(py_beat_phase_obj, py_beat_phase);
 
 #ifdef CONFIG_BADGE_CHAOS_COMM
 
@@ -710,6 +754,7 @@ static const mp_rom_map_elem_t global_funcs[] = {
 	{MP_ROM_QSTR(MP_QSTR_lerp), MP_ROM_PTR(&py_lerp_obj)},
 	{MP_ROM_QSTR(MP_QSTR_accel), MP_ROM_PTR(&py_accel_obj)},
 	{MP_ROM_QSTR(MP_QSTR_sound), MP_ROM_PTR(&py_sound_obj)},
+	{MP_ROM_QSTR(MP_QSTR_beat_phase), MP_ROM_PTR(&py_beat_phase_obj)},
 #ifdef CONFIG_BADGE_CHAOS_COMM
 	{MP_ROM_QSTR(MP_QSTR_badges), MP_ROM_PTR(&py_badges_obj)},
 	{MP_ROM_QSTR(MP_QSTR_share), MP_ROM_PTR(&py_share_obj)},
@@ -859,7 +904,7 @@ static void run_script(mp_obj_t module)
 
 		last = now;
 		/* always yield a little */
-		wait_until(MAX(now + 1000 / fps, k_uptime_get() + 1));
+		wait_for_frame(MAX(now + 1000 / fps, k_uptime_get() + 1));
 	}
 }
 

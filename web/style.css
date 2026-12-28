@@ -673,6 +673,7 @@ dialog p { overflow-wrap: anywhere; }
 .accel-settings { max-width: 480px; margin-bottom: 12px; }
 .accel-settings h4 { margin: 16px 0 4px; font-size: 15px; color: var(--muted); }
 .accel-settings label { display: block; margin-top: 6px; }
+.accel-settings .hint { margin: -8px 0 18px; }
 .accel-settings .slider output { min-width: 8ch; }
 
 /* Usage tab */

@@ -133,6 +133,51 @@ def frame():
     flash *= 0.9
 ```
 
+## Beats
+
+Rev2 badges feel the beat of music that shakes them a little, like bass from a speaker nearby or music through the
+table they lie on. Define `beat(bpm)` and the badge calls it on every beat, and `frame` right after it.
+
+```python
+hue = 0
+
+def beat():
+    global hue
+    hue += 0.1   # another colour on every beat
+
+def frame():
+    led.fill(hsv(hue, 1, 1 - beat_phase()))   # bright on the beat, then fading
+```
+
+| | What it does |
+| --- | --- |
+| `beat(bpm)` | Yours to define. `bpm` is the tempo in beats per minute, or `None` while it is not known. |
+| `beat_phase()` | How far the music is from one beat to the next, from 0 on the beat to 1. Stays at 1 while there are no beats. |
+
+At first every strong hit counts as a beat, and the LEDs can follow about 15 ms after it. With clear drums the badge
+knows the tempo after two to three seconds, with other music it takes longer. From then on it calls `beat` a little
+early, so that the LEDs change right on the beat. It keeps going for a few beats when the music pauses.
+
+Tempos from 70 to 200 bpm are found. Slow music may be followed at twice its tempo and fast music at half of it.
+Quiet music and music without drums can lead to wrong beats or none.
+
+You can dance with the badge around your neck. It ignores most of the movement, but it needs louder music than when it
+lies still, and moving without music still leads to some wrong beats.
+
+The web UI's Settings tab has more to adjust under Advanced, once "Show advanced settings" is on. Changes apply right
+away, also while a script runs, and to all scripts on the badge.
+
+| | When to change it |
+| --- | --- |
+| Slowest and fastest tempo | The badge follows your music at twice or half its tempo. |
+| Certainty needed to follow a tempo | Raise it to avoid wrong beats, lower it to find the tempo sooner. |
+| Keep going through breaks | The beats should go on while the drums pause. They also go on after the music has ended. |
+| Ignore movement | Raise it if dancing causes wrong beats, lower it if the badge misses quiet music while you move. |
+| Show beats earlier or later | The LEDs seem to be ahead of the music or behind it. |
+| Weakest single hit | Raise it, or turn single hits off, if there are wrong beats before the tempo is known. |
+
+`beat` runs between frames and during `sleep()`, so it comes late while the script is busy with something else.
+
 ## Nearby badges
 
 Badges notice each other over Bluetooth and can send each other messages, without pairing. All of them need
@@ -264,8 +309,8 @@ The modules `array`, `cmath`, `collections`, `errno`, `gc`, `machine` (I2C only)
 - A script gets about 250 KB of memory on rev2 and 38 KB on rev1, which also has to hold the script while it is
   compiled. Scripts of almost nothing but code can run out of it from about 70 KB on rev2 and 12 KB on rev1.
   Comments and tables of colours take little.
-- rev1 has no accelerometer and no STEMMA QT connector, so `accel()` and `sound()` return `None` and there is no
-  `machine.I2C`.
+- rev1 has no accelerometer and no STEMMA QT connector, so `accel()` and `sound()` return `None`, `beat` is never
+  called and there is no `machine.I2C`.
 - Starting anything else on the badge stops the script, also one that loops without a break. Only a single built-in
   call that takes forever, like `sum(range(10**9))`, cannot be stopped. Restart the badge then.
 - Bluetooth and USB keep working while a script loops without a break.

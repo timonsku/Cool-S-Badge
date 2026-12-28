@@ -29,6 +29,11 @@ target_sources(app PRIVATE
   src/accel.c
 )
 
+# Beat detection
+if(CONFIG_BADGE_ACCEL)
+  target_sources(app PRIVATE src/beat.c)
+endif()
+
 # Battery estimate
 if(CONFIG_BADGE_FUEL_GAUGE)
   target_sources(app PRIVATE src/battery_npm1300.c)
