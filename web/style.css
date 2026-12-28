@@ -350,9 +350,10 @@ dialog p { overflow-wrap: anywhere; }
 .fit-strip { width: 100%; height: 14px; border: 2px solid var(--ink); border-radius: 3px; background: #000; image-rendering: pixelated; }
 
 /* drawing */
-.studio { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.studio { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 12px 24px; align-items: start; }
 .stage {
   --paint: #ff0000;
+  grid-row: 1 / span 2;
   position: sticky;
   /* below the connection bar */
   top: 68px;
@@ -380,10 +381,10 @@ dialog p { overflow-wrap: anywhere; }
 }
 .led-cell:focus-visible { stroke: var(--led); stroke-width: .8; }
 
-.studio-tools { min-width: 0; }
+.studio-save, .studio-tools { min-width: 0; }
 .studio-tools h2 { margin-top: 20px; }
 .studio-tools h2:first-child { margin-top: 0; }
-.live-switch { margin-left: 0; font-weight: 600; }
+.live-switch { margin: 20px 0 0; font-weight: 600; }
 .live-switch input:disabled, .switch-settings input:disabled { opacity: .4; cursor: not-allowed; }
 .switch-settings .switch { width: fit-content; margin: 12px 0 0; font-weight: 600; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
@@ -519,9 +520,11 @@ dialog p { overflow-wrap: anywhere; }
 #draw-name { flex: 1; min-width: 0; }
 
 @media (max-width: 720px) {
-  .studio { grid-template-columns: minmax(0, 1fr); }
+  .studio { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  /* above the badge, so that the colors are right below it */
+  .studio-save { order: -1; }
   /* svh, so it does not resize with the address bar */
-  .stage { position: relative; top: 0; height: 64vh; height: 64svh; min-height: 320px; }
+  .stage { grid-row: auto; position: relative; top: 0; height: 64vh; height: 64svh; min-height: 320px; }
 }
 
 @media (max-width: 520px) {
@@ -532,6 +535,9 @@ dialog p { overflow-wrap: anywhere; }
   #refresh { margin-left: auto; }
   .tabs { gap: 4px; padding-left: 8px; }
   .tabs button { flex: 1 1 auto; padding: 6px 8px; }
+}
+
+@media (max-width: 890px) {
   .tab-long { display: none; }
 }
 
@@ -632,7 +638,7 @@ dialog p { overflow-wrap: anywhere; }
 .slider { display: flex; align-items: center; gap: 12px; max-width: 480px; }
 .slider input { flex: 1; min-width: 0; height: 40px; accent-color: var(--ink); }
 .slider output { min-width: 4.5ch; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
-.switch-settings h3 { margin: 16px 0 0; font-size: 16px; }
+.switch-settings h3, #settings-motion h3 { margin: 16px 0 0; font-size: 16px; }
 .blocked-scripts { list-style: none; max-width: 480px; margin: 8px 0 12px; padding: 0; }
 .blocked-scripts li { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .blocked-scripts .blocked-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -665,18 +671,41 @@ dialog p { overflow-wrap: anywhere; }
 .console-box summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .console-status { margin: 0 auto 0 0; }
 .accel-settings { max-width: 480px; margin-bottom: 12px; }
-.accel-settings h3 { margin: 16px 0 4px; font-size: 15px; color: var(--muted); }
+.accel-settings h4 { margin: 16px 0 4px; font-size: 15px; color: var(--muted); }
 .accel-settings label { display: block; margin-top: 6px; }
 .accel-settings .slider output { min-width: 8ch; }
 
+/* Usage tab */
+.usage h2 { margin-top: 36px; font-size: 22px; }
+.usage h2:first-child { margin-top: 0; }
+.usage h3 { margin: 20px 0 8px; font-size: 16px; }
+.usage p { margin: 8px 0; }
+.presses { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 12px 28px; margin: 12px 0; padding: 0; list-style: none; }
+.presses li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 14px; }
+.presses p { margin: 2px 0 0; }
+.press-icons { display: flex; justify-content: center; align-items: center; gap: 4px; height: 72px; color: var(--muted); font-size: 13px; }
+.press-icons svg { flex: none; height: 100%; }
+.press-icons circle { fill: var(--mask); stroke: var(--ink); stroke-width: 2; }
+.press-icons .down { fill: var(--led); }
+.calls dt { margin-top: 10px; }
+.calls dd { margin: 2px 0 0 20px; }
+.sample {
+  margin: 12px 0; padding: 10px 12px; overflow-x: auto;
+  border: 2px solid var(--ink); border-radius: 4px; background: #fff;
+  font: 14px/1.5 ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+}
+.sample code { font: inherit; }
+
+/* cards on the Usage and Recovery tabs */
+.guides { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 12px 0 28px; }
+.guides article { padding: 12px 14px; border: 2px solid var(--line); border-radius: 6px; }
+.guides h3 { margin: 0 0 8px; font-size: 16px; }
+.guides ol, .guides ul { margin: 0; padding-left: 20px; }
+.guides li { margin: 6px 0; }
+.guides .hint { margin-bottom: 0; }
+
 /* Recovery tab */
 .recovery-intro { margin-top: 0; }
-.recovery-guides { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 12px 0 28px; }
-.recovery-guides article { padding: 12px 14px; border: 2px solid var(--line); border-radius: 6px; }
-.recovery-guides h3 { margin: 0 0 8px; font-size: 16px; }
-.recovery-guides ol { margin: 0; padding-left: 20px; }
-.recovery-guides li { margin: 6px 0; }
-.recovery-guides .hint { margin-bottom: 0; }
 .serial-status { flex: 1 1 260px; margin: 0; }
 .serial-output { margin-bottom: 28px; }
 #recovery-source {

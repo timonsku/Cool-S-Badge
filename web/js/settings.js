@@ -164,7 +164,7 @@ async function saveAccel(values) {
 function setupAccel() {
   const rows = [];
   ACCEL.forEach(({ group, label, min, max }, i) => {
-    if (group) rows.push(el('h3', { textContent: group }));
+    if (group) rows.push(el('h4', { textContent: group }));
     const input = el('input', { id: `settings-accel-${i}`, type: 'range', min, max, step: 1, value: min,
       disabled: true, autocomplete: 'off' });
     rows.push(el('label', { htmlFor: input.id, textContent: label }),
@@ -174,6 +174,7 @@ function setupAccel() {
     input.addEventListener('change', () => saveAccel(accelValues()));
   });
   $('#settings-accel').replaceChildren(...rows);
+  $('#settings-advanced-show').addEventListener('change', update);
   $('#settings-accel-reset').addEventListener('click', () => saveAccel(new Uint8Array()));
 }
 
@@ -193,7 +194,8 @@ function update() {
     : 'The badge changes right away and saves the brightness a few seconds after you stop.';
 
   const hasAccel = known && Boolean(settings.accel);
-  $('#settings-motion').hidden = !hasAccel;
+  $('#settings-advanced').hidden = !hasAccel;
+  $('#settings-motion').hidden = !$('#settings-advanced-show').checked;
   if (hasAccel) {
     const hz = settings.accel_rate || 400;
     ACCEL.forEach(({ text }, i) => {

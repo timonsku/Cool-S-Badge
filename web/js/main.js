@@ -1,5 +1,6 @@
 import { app } from './app.js';
 import { $, el, notify, setupTabs } from './dom.js';
+import { setupUsage } from './usage.js';
 import { setupMedia, refreshMedia, resetMedia } from './media.js';
 import { setupDraw, leaveDraw } from './draw.js';
 import { setupCode } from './code.js';
@@ -69,6 +70,7 @@ function setupTabsMenu(tablist, menu) {
   new ResizeObserver(fit).observe(tablist);
 }
 setupTabsMenu($('#main-tabs'), $('#main-tabs-menu'));
+setupUsage(selectMainTab);
 
 $('#go-firmware').addEventListener('click', () => {
   selectMainTab($('#tab-firmware'));
@@ -189,13 +191,14 @@ app.addEventListener('change', () => {
 
 // The banner shown while no badge is connected. It can be dismissed on tabs that also work without one.
 const OFFLINE_OPTIONAL = new Set(['tab-draw', 'tab-code']);
+// never covered, the Recovery tab uses USB
+const OFFLINE_NEVER = new Set(['tab-usage', 'tab-recovery']);
 const putAside = new Set();
 const currentTab = () => $('#main-tabs [aria-selected="true"]')?.id;
 
 function updateOffline() {
   const tab = currentTab();
-  // the Recovery tab uses USB
-  const shown = !app.ready && !isUpdating() && !putAside.has(tab) && tab !== 'tab-recovery';
+  const shown = !app.ready && !isUpdating() && !putAside.has(tab) && !OFFLINE_NEVER.has(tab);
   $('#offline').hidden = !shown;
   for (const panel of document.querySelectorAll('#panels > section')) panel.inert = shown;
   $('#offline-dismiss').hidden = !OFFLINE_OPTIONAL.has(tab);

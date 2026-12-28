@@ -149,8 +149,8 @@ for each one, like `input()` for the buttons. It runs between frames and during 
 | `'moving'` | | The first jolt after `'still'`. |
 | `'freefall'` | | The badge is falling. |
 
-How hard a tap has to be, how far the badge has to turn and the other thresholds are under Motion in the web
-UI's Settings tab.
+How hard a tap has to be, how far the badge has to turn and the other thresholds are under Advanced in the web
+UI's Settings tab, once "Show advanced settings" is on.
 
 When a script starts, `motion()` first gets the current `'orientation'` and `'moving'` or `'still'`. On rev1, which has
 no accelerometer, it is never called.

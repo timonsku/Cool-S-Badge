@@ -62,7 +62,8 @@
     <!-- replaces the tabs when they do not fit -->
     <select id="main-tabs-menu" class="tabs-menu" aria-label="Section" hidden></select>
     <div id="main-tabs" class="tabs" role="tablist" aria-label="Sections">
-      <button id="tab-media" type="button" role="tab" aria-selected="true" aria-controls="panel-media">Media</button>
+      <button id="tab-usage" type="button" role="tab" aria-selected="true" aria-controls="panel-usage">Usage</button>
+      <button id="tab-media" type="button" role="tab" aria-selected="false" aria-controls="panel-media" tabindex="-1">Media</button>
       <button id="tab-draw" type="button" role="tab" aria-selected="false" aria-controls="panel-draw" tabindex="-1">Draw</button>
       <button id="tab-code" type="button" role="tab" aria-selected="false" aria-controls="panel-code" tabindex="-1">Code</button>
       <button id="tab-console" type="button" role="tab" aria-selected="false" aria-controls="panel-console" tabindex="-1">Console</button>
@@ -82,7 +83,242 @@
       </div>
     </div>
 
-    <section id="panel-media" class="board" role="tabpanel" aria-labelledby="tab-media">
+    <section id="panel-usage" class="board usage" role="tabpanel" aria-labelledby="tab-usage">
+      <h2>Buttons</h2>
+      <p>
+        The badge has four buttons on its front, two at the top and two at the bottom. Left and right are as you look at
+        it. All of this is about the latest firmware, which you get on the
+        <button type="button" class="link" data-tab="tab-firmware">Firmware Update tab</button>.
+      </p>
+
+      <h3>One button</h3>
+      <ul class="presses">
+        <li>
+          <span class="press-icons" data-buttons="bl|br" aria-hidden="true"></span>
+          <div>
+            <strong>Press a bottom button</strong>
+            <p>
+              Bottom right shows the next file on the badge, bottom left the previous one. They go through the PNGs, then
+              the GIFs, the Lua scripts and the Python scripts, and start over.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="press-icons" data-buttons="bl|br" aria-hidden="true"></span>
+          <div>
+            <strong>Hold a bottom button</strong>
+            <p>Bottom right makes the LEDs brighter, bottom left darker, until you let go. The badge keeps the new brightness.</p>
+          </div>
+        </li>
+        <li>
+          <span class="press-icons" data-buttons="tl|tr" aria-hidden="true"></span>
+          <div>
+            <strong>Press a top button</strong>
+            <p>These are for the script that is running, which can change its speed or color with them, for example. Pictures and GIFs ignore them.</p>
+          </div>
+        </li>
+      </ul>
+
+      <h3>Combinations</h3>
+      <ul class="presses">
+        <li>
+          <span class="press-icons" data-buttons="tl+tr" aria-hidden="true"></span>
+          <div>
+            <strong>Press both top buttons and let go at once</strong>
+            <p>
+              Shows the battery for 3 seconds. The fuller it is, the more LEDs light up. They are green from 60 %, yellow
+              from 30 % and red below. All blue means that a rev1 badge is plugged in and cannot measure its battery.
+            </p>
+            <p>In the first 2 minutes after a script arrived from another badge, this rejects the script instead.</p>
+          </div>
+        </li>
+        <li>
+          <span class="press-icons" data-buttons="tl+tr" aria-hidden="true"></span>
+          <div>
+            <strong>Hold both top buttons for 1 second</strong>
+            <p>
+              Turns the badge off. Let go once the LEDs are dark. Any button turns it on again, except for the top left one
+              on rev1.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="press-icons" data-buttons="bl+br" aria-hidden="true"></span>
+          <div>
+            <strong>Press both bottom buttons twice</strong>
+            <p>Shows the battery as well. Press them quickly, like a double click.</p>
+          </div>
+        </li>
+        <li>
+          <span class="press-icons" data-buttons="bl+br" aria-hidden="true"></span>
+          <div>
+            <strong>Hold both bottom buttons for 3 seconds</strong>
+            <p>Makes the file you stepped to the default, which the badge starts with. The LEDs flash white to confirm.</p>
+          </div>
+        </li>
+        <li>
+          <span class="press-icons" data-buttons="tl+tr+bl+br" aria-hidden="true"></span>
+          <div>
+            <strong>Press each button twice while the badge breathes yellow</strong>
+            <p>
+              Allows a firmware update. If you did not start one, don't press anything and the badge stops asking after 30
+              seconds.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="press-icons" data-buttons="tl+tr+bl+br" aria-hidden="true"></span>
+          <div>
+            <strong>Hold all four buttons for 10 seconds</strong>
+            <p>
+              Restarts a rev1 badge into USB recovery, which you only need to reinstall the firmware. The LEDs blink red and
+              blue until then, let go to cancel. The
+              <button type="button" class="link" data-tab="tab-recovery">Recovery tab</button> has the details, also for rev2.
+            </p>
+          </div>
+        </li>
+      </ul>
+
+      <h2>Draw, Code and Media</h2>
+      <p>
+        Press Connect at the top and choose your badge. Its name starts with <code>LED_BLE_</code>. You can also draw and
+        write scripts without a badge and download them.
+      </p>
+      <div class="guides">
+        <article>
+          <h3><button type="button" class="link" data-tab="tab-draw">Draw</button></h3>
+          <ol>
+            <li>Pick a color and touch an LED on the picture of the badge, or drag across several.</li>
+            <li>With "Live preview on badge", the badge shows what you paint. This saves nothing on it.</li>
+            <li>Add frames to make an animation, and press Play to watch it.</li>
+            <li>Upload it to the badge. One frame is saved as a PNG, several as a GIF.</li>
+          </ol>
+          <p class="hint">Your drawing stays in this browser for the next time.</p>
+        </article>
+        <article>
+          <h3><button type="button" class="link" data-tab="tab-code">Code</button></h3>
+          <ol>
+            <li>Choose an example or a new Python or Lua script from the Open menu.</li>
+            <li>"Upload and run" saves it on the badge and starts it right away.</li>
+            <li>Errors show up below the editor, and every other LED on the badge turns red.</li>
+            <li>Whatever the script prints is under "Badge output".</li>
+          </ol>
+          <p class="hint">"Script reference" above the editor explains everything a script can do.</p>
+        </article>
+        <article>
+          <h3><button type="button" class="link" data-tab="tab-media">Media</button></h3>
+          <ul>
+            <li>
+              Choose a file type and drop your files there to upload them. The badge shows 30 pixels, so you are asked
+              whether to crop or scale down larger pictures.
+            </li>
+            <li>Show puts a file on the LEDs, and Edit opens it in the Draw or Code tab.</li>
+            <li>"Make default" picks the file the badge starts with.</li>
+            <li>"Download backup" saves all files and settings as a .zip, which "Restore backup" writes back.</li>
+          </ul>
+        </article>
+      </div>
+
+      <h2>Scripts from other badges</h2>
+      <p>
+        Badges in range can send you the Python script they are running. Your badge runs it right away, whatever it was
+        showing, and does not ask first. The script is only in its memory, so your own files stay as they are and it is
+        gone after a restart. This needs firmware newer than v0.14 on both badges.
+      </p>
+      <ul class="presses">
+        <li>
+          <span class="press-icons" data-buttons="tl+tr" aria-hidden="true"></span>
+          <div>
+            <strong>Reject it</strong>
+            <p>
+              Press both top buttons and let go at once, within 2 minutes after it arrived. The badge goes back to what it
+              showed before. Rejecting the same script twice without a restart in between blocks it for good.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="press-icons" data-buttons="bl+br" aria-hidden="true"></span>
+          <div>
+            <strong>Keep it</strong>
+            <p>
+              Hold both bottom buttons for 3 seconds until the LEDs flash white. The script is saved with your Python files
+              and becomes the default.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="press-icons" data-buttons="bl|br" aria-hidden="true"></span>
+          <div>
+            <strong>Move on</strong>
+            <p>Press a bottom button to show one of your own files. This does not count as rejecting, so the script can come back.</p>
+          </div>
+        </li>
+      </ul>
+      <p>
+        Anyone in range can send scripts. If you don't want any, turn off "Receive scripts" on the
+        <button type="button" class="link" data-tab="tab-settings">Settings tab</button>. You can also unblock scripts there.
+      </p>
+      <p>
+        To send a script yourself, call <code>share()</code> in it. The Python example "Comet that you pass on to nearby
+        badges" in the Code tab does this when you press a top button.
+      </p>
+
+      <h2>Nearby badges and messages</h2>
+      <p>
+        Badges notice each other over Bluetooth, without pairing. New badges start with a script that shows this. It pulses
+        white while no other badge is in range, turns pink with the first one and gets more colors with each further one.
+        The closer the closest badge is, the faster it goes.
+      </p>
+      <p>Your own Python scripts can do this too, and send messages to the badges they find.</p>
+      <dl class="calls">
+        <dt><code>nearby(count, proximity)</code></dt>
+        <dd>
+          You define this, and the badge calls it when others come, leave or move. The proximity of the closest one goes
+          from 0, barely in range, to 1, side by side.
+        </dd>
+        <dt><code>badges()</code></dt>
+        <dd>
+          Lists the badges in range, the closest first. Each has a <code>proximity</code> and takes messages of up to 200
+          bytes with <code>send()</code>.
+        </dd>
+        <dt><code>receive(data, sender)</code></dt>
+        <dd>You define this, and the badge calls it for each message. Answer with <code>sender.send()</code>.</dd>
+      </dl>
+      <p>
+        This script glows blue, and brighter the closer another badge is. A top button says hello to all badges in range,
+        and those that run the script too flash pink.
+      </p>
+      <pre class="sample" tabindex="0" aria-label="Example script"><code>close = 0
+flash = 0
+
+def nearby(count, proximity):
+    global close
+    close = proximity
+
+def input(button, pressed):
+    if pressed:
+        for badge in badges():
+            badge.send('hello')
+
+def receive(data, sender):
+    global flash
+    if data == b'hello':    # messages arrive as bytes
+        flash = 1
+
+def frame():
+    global flash
+    led.fill(mix(dim(BLUE, close), PINK, flash))
+    flash *= 0.9
+</code></pre>
+      <p>
+        Messages only arrive while the other badge runs a script with <code>receive</code>. There are more examples in the
+        Code tab, and the
+        <a href="https://github.com/timonsku/Cool-S-Badge/blob/main/docs/PYTHON.md#nearby-badges" target="_blank" rel="noopener noreferrer">script reference</a>
+        has the details. "Cool Chaos Communication" on the Settings tab turns all of this off.
+      </p>
+    </section>
+
+    <section id="panel-media" class="board" role="tabpanel" aria-labelledby="tab-media" hidden>
       <div id="media-unsupported" class="banner" hidden>
         The firmware on this badge cannot manage media yet.
         <button id="go-firmware" type="button" class="link">Update the firmware</button> to use this tab.
@@ -184,13 +420,29 @@
           <svg id="draw-leds" role="group" aria-label="Badge LEDs, top first along the strip" preserveAspectRatio="xMidYMid meet"></svg>
         </div>
 
-        <div class="studio-tools">
+        <div class="studio-save">
+          <h2>Save</h2>
+          <label class="field">Name
+            <input id="draw-name" type="text" maxlength="27" spellcheck="false" autocomplete="off">
+          </label>
+          <p id="draw-format" class="hint"></p>
+          <div class="row">
+            <button id="draw-upload" type="button" class="primary" disabled>Upload to badge</button>
+            <button id="draw-download" type="button">Download</button>
+          </div>
+          <div id="draw-progress" class="progress" hidden>
+            <span id="draw-progress-label"></span>
+            <progress id="draw-progress-bar" max="1" value="0" aria-labelledby="draw-progress-label"></progress>
+          </div>
+
           <label class="switch live-switch">
             <input id="draw-live" type="checkbox" role="switch" autocomplete="off" disabled aria-describedby="draw-live-hint">
             <span>Live preview on badge</span>
           </label>
           <p id="draw-live-hint" class="hint"></p>
+        </div>
 
+        <div class="studio-tools">
           <h2>Color</h2>
           <div class="picker">
             <div class="well-tools">
@@ -244,20 +496,6 @@
               ms
             </label>
             <button id="draw-play" type="button">Play</button>
-          </div>
-
-          <h2>Save</h2>
-          <label class="field">Name
-            <input id="draw-name" type="text" maxlength="27" spellcheck="false" autocomplete="off">
-          </label>
-          <p id="draw-format" class="hint"></p>
-          <div class="row">
-            <button id="draw-upload" type="button" class="primary" disabled>Upload to badge</button>
-            <button id="draw-download" type="button">Download</button>
-          </div>
-          <div id="draw-progress" class="progress" hidden>
-            <span id="draw-progress-label"></span>
-            <progress id="draw-progress-bar" max="1" value="0" aria-labelledby="draw-progress-label"></progress>
           </div>
         </div>
       </div>
@@ -397,14 +635,25 @@
         <p id="settings-charging-led-hint" class="hint">The LED on the back that lights up while the battery charges.</p>
       </div>
 
-      <div id="settings-motion" hidden>
-        <h2>Motion</h2>
-        <p class="hint">
-          How the accelerometer tells taps, turns, jolts and falls, the events scripts get in motion().
-          The badge changes right away and saves them a few seconds after you stop.
-        </p>
-        <div id="settings-accel" class="accel-settings"></div>
-        <button id="settings-accel-reset" type="button" disabled>Use the defaults</button>
+      <div id="settings-advanced" hidden>
+        <h2>Advanced</h2>
+        <div class="switch-settings">
+          <label class="switch">
+            <input id="settings-advanced-show" type="checkbox" role="switch" autocomplete="off"
+                   aria-controls="settings-motion" aria-describedby="settings-advanced-hint">
+            <span>Show advanced settings</span>
+          </label>
+          <p id="settings-advanced-hint" class="hint">Fine-tunes the accelerometer for scripts that react to motion. The defaults work for most of them.</p>
+        </div>
+        <div id="settings-motion" hidden>
+          <h3>Motion</h3>
+          <p class="hint">
+            How the accelerometer tells taps, turns, jolts and falls, the events scripts get in motion().
+            The badge changes right away and saves them a few seconds after you stop.
+          </p>
+          <div id="settings-accel" class="accel-settings"></div>
+          <button id="settings-accel-reset" type="button" disabled>Use the defaults</button>
+        </div>
       </div>
     </section>
 
@@ -492,7 +741,7 @@
         Skip this step to only see the log. Rev2 has a Boot and a Power Cycle button on its back, rev1 has only the four
         buttons on its front.
       </p>
-      <div class="recovery-guides">
+      <div class="guides">
         <article>
           <h3>Rev1, firmware still works</h3>
           <ol>
