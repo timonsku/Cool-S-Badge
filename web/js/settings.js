@@ -1,11 +1,13 @@
 // The Settings tab
 
 import { app } from './app.js';
-import { $, el, notify } from './dom.js';
+import { $, el, notify, promptDialog } from './dom.js';
 import { LAYOUTS } from './firmware-file.js';
 import { deviceName } from './formats.js';
 
 const PREFIX = 'LED_BLE_';
+// default names of the badges that are to keep them
+const KEEP_NAME_KEY = 'cool-s-keep-name';
 // has to match badge_name_valid() in the firmware
 const NAME_CHARS = /^[\x20-\x21\x23-\x5b\x5d-\x7e]*$/;
 // brightness of firmware without settings
@@ -236,6 +238,36 @@ async function saveName(name) {
     notify(`The badge will be called ${PREFIX}${name || settings.default} once you disconnect.`);
   });
   show();
+}
+
+function keptNames() {
+  try {
+    return JSON.parse(localStorage.getItem(KEEP_NAME_KEY)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// Offers to rename a badge that has its default name, until cancelled once.
+export async function offerName() {
+  if (settings?.name !== '' || keptNames().includes(settings.default)) return;
+  const badge = settings.default;
+  const close = () => $('#prompt').close();
+  app.smp.addEventListener('disconnect', close);
+  const name = await promptDialog('Name your badge',
+    `It is still called ${PREFIX}${badge}. Choose what comes after ${PREFIX} instead, or cancel to keep the name. ` +
+    'You can also change it later on the Settings tab.', '', 'OK', nameProblem);
+  app.smp.removeEventListener('disconnect', close);
+  if (!app.ready) return;
+  if (name !== null) {
+    await saveName(name);
+    return;
+  }
+  try {
+    localStorage.setItem(KEEP_NAME_KEY, JSON.stringify([...keptNames(), badge]));
+  } catch {
+    // storage is blocked
+  }
 }
 
 export function setupSettings() {

@@ -4,7 +4,7 @@ import { setupUsage } from './usage.js';
 import { setupMedia, refreshMedia, resetMedia } from './media.js';
 import { setupDraw, leaveDraw } from './draw.js';
 import { setupCode } from './code.js';
-import { setupSettings, loadSettings, resetSettings } from './settings.js';
+import { setupSettings, loadSettings, resetSettings, offerName } from './settings.js';
 import { setupBattery } from './battery.js';
 import { setupConsole, connectConsole } from './console.js';
 import { setupRecovery } from './recovery.js';
@@ -140,6 +140,7 @@ async function open() {
       connecting = false;
     }
   });
+  if (app.ready && !app.inLoader) await offerName();
 }
 
 const onConnectClick = () => {
