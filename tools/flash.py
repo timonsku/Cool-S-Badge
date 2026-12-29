@@ -55,6 +55,16 @@ def wait_for_badge(serial, present):
         jlink.close()
 
 
+def unlock(serial):
+    """An interrupted flash leaves the chip without firmware, which locks its debug port."""
+    status = subprocess.run(
+        ["nrfutil", "device", "protection-get", "--serial-number", str(serial)],
+        check=True, capture_output=True, text=True).stdout
+    if "status value: All" in status:
+        print("Debug port is locked, recovering the chip", flush=True)
+        subprocess.run(["nrfutil", "device", "recover", "--serial-number", str(serial)], check=True)
+
+
 def program(serial, firmware):
     subprocess.run(
         ["nrfutil", "device", "--swd-clock-frequency", "4000", "program", "--serial-number", str(serial),
@@ -100,6 +110,7 @@ def main():
         wait_for_badge(serial, True)
         print("Flashing, keep it connected until the beep", flush=True)
         try:
+            unlock(serial)
             connect(serial).close()
             program(serial, firmware)
         except (pylink.errors.JLinkException, subprocess.CalledProcessError, RuntimeError) as e:

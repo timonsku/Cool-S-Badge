@@ -243,6 +243,7 @@ zephyr_udc0: &usbhs {
 			thermistor-ohms = <10000>;
 			thermistor-beta = <3380>;
 			charging-enable;
+			vbatlow-charge-enable;
 		};
 
 		/* Charging LED */
