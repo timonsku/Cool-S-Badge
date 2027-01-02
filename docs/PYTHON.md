@@ -318,3 +318,5 @@ The modules `array`, `cmath`, `collections`, `errno`, `gc`, `machine` (I2C only)
 ## Debugging
 
 Every other LED turns red when a script fails. The editor shows the error, the badge's console the full traceback.
+
+The [simulator](SIMULATOR.md) runs scripts on your computer, also on several simulated badges that talk to each other.

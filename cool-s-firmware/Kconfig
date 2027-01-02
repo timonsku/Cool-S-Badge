@@ -70,10 +70,17 @@ config BADGE_ACCEL
 	  rev2: the LIS2DW12 behind the accel0 alias, read by accel() in Lua
 	  scripts (src/accel.c). Without it accel() returns nil.
 
+config BADGE_SIMULATOR
+	def_bool ARCH_POSIX
+	# for BOOTLOADER_MCUBOOT
+	select HAS_FLASH_LOAD_OFFSET
+	help
+	  The firmware as a Linux program, see docs/SIMULATOR.md.
+
 config BADGE_PYTHON
 	bool "Python scripts"
 	default y
-	depends on SOC_NRF54LM20A || BOARD_COOL_S_NRF52840_LOADER
+	depends on SOC_NRF54LM20A || BOARD_COOL_S_NRF52840_LOADER || BADGE_SIMULATOR
 	select DEVICE_DT_METADATA
 	select I2C if SOC_NRF54LM20A
 	select THREAD_STACK_INFO
@@ -98,7 +105,7 @@ config BADGE_CHAOS_COMM
 
 config BADGE_SCRIPT_HEAP_SIZE
 	int "Memory for scripts, in bytes"
-	default 262144 if BADGE_PYTHON && SOC_NRF54LM20A
+	default 262144 if BADGE_PYTHON && (SOC_COMPATIBLE_NRF54LM20A || BOARD_NATIVE_SIM)
 	default 40960
 	help
 	  Shared by Lua and Python, Lua uses at most 40 KB of it.

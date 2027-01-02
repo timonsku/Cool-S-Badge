@@ -1,0 +1,14 @@
+identifier: nrf52_bsim/native/cool_s
+name: Cool S Badge simulator, rev1
+type: native
+simulation: native
+arch: posix
+ram: 65536
+flash: 65536
+toolchain:
+  - host
+supported:
+  - display
+  - gpio
+  - regulator
+vendor: Diodes Delight

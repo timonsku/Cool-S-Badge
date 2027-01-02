@@ -1,0 +1,14 @@
+identifier: nrf54lm20bsim/nrf54lm20a/cpuapp/cool_s
+name: Cool S Badge simulator, rev2
+type: native
+simulation: native
+arch: posix
+ram: 65536
+flash: 65536
+toolchain:
+  - host
+supported:
+  - display
+  - gpio
+  - regulator
+vendor: Diodes Delight

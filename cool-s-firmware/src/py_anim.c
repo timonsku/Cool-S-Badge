@@ -69,7 +69,12 @@ uint32_t py_random_seed(void)
 
 void mp_hal_stdout_tx_strn_cooked(const char *str, size_t len)
 {
+#ifdef CONFIG_BADGE_SIMULATOR
+	/* stdout is the host's */
+	printk("%.*s", (int)len, str);
+#else
 	fwrite(str, 1, len, stdout);
+#endif
 }
 
 mp_uint_t mp_hal_ticks_ms(void)

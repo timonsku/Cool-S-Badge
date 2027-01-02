@@ -1,0 +1,46 @@
+/*
+ * Simulator with a Bluetooth adapter of the computer
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <../boards/native/native_sim/native_sim.dts>
+#include "cool_s_sim.dtsi"
+
+/delete-node/ &leds;
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+
+/ {
+	aliases {
+		/delete-property/ led0;
+	};
+};
+
+&flash0 {
+	reg = <0x0 DT_SIZE_M(5)>;
+
+	partitions {
+		/* Bluetooth address */
+		identity_partition: partition@17c000 {
+			label = "identity";
+			reg = <0x17c000 DT_SIZE_K(4)>;
+		};
+
+		/* As large as rev2's */
+		slot0_partition: partition@200000 {
+			label = "image-0";
+			reg = <0x200000 DT_SIZE_K(1324)>;
+		};
+
+		slot1_partition: partition@380000 {
+			label = "image-1";
+			reg = <0x380000 DT_SIZE_K(1324)>;
+		};
+	};
+};
+
+/* File system (littlefs) */
+&storage_partition {
+	reg = <0xfc000 DT_SIZE_K(512)>;
+};

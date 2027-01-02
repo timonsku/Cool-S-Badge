@@ -14,8 +14,16 @@ set(sources
   ${MICROPY_DIR}/extmod/modtime.c
   ${CMAKE_CURRENT_SOURCE_DIR}/machine_i2c.c
   ${MICROPY_DIR}/ports/zephyr/zephyr_device.c
-  ${MICROPY_DIR}/shared/runtime/gchelper_native.c
 )
+if(CONFIG_ARM)
+  list(APPEND sources ${MICROPY_DIR}/shared/runtime/gchelper_native.c)
+  set(asm_sources ${MICROPY_DIR}/shared/runtime/gchelper_thumb2.s)
+else()
+  list(APPEND sources ${MICROPY_DIR}/shared/runtime/gchelper_generic.c)
+  # for its asm keyword
+  set_source_files_properties(${MICROPY_DIR}/shared/runtime/gchelper_generic.c
+    PROPERTIES COMPILE_OPTIONS -std=gnu17)
+endif()
 # These use MP_QSTR_ names
 set(qstr_sources ${sources} ${APPLICATION_SOURCE_DIR}/src/py_anim.c)
 
@@ -26,7 +34,7 @@ set(include_dirs
   ${MICROPY_DIR}
 )
 
-add_library(micropython STATIC ${sources} ${MICROPY_DIR}/shared/runtime/gchelper_thumb2.s)
+add_library(micropython STATIC ${sources} ${asm_sources})
 target_include_directories(micropython PUBLIC ${include_dirs})
 target_link_libraries(micropython PRIVATE zephyr_interface)
 target_compile_definitions(micropython PRIVATE NDEBUG)

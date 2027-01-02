@@ -37,12 +37,12 @@ endif()
 # Battery estimate
 if(CONFIG_BADGE_FUEL_GAUGE)
   target_sources(app PRIVATE src/battery_npm1300.c)
-else()
+elseif(NOT CONFIG_BADGE_SIMULATOR)
   target_sources(app PRIVATE src/battery.c)
 endif()
 
 # USB recovery through the MCUboot of shipped badges (rev1)
-if(NOT CONFIG_RETENTION_BOOT_MODE OR CONFIG_BOARD_COOL_S_NRF52840_LOADER)
+if(CONFIG_SOC_NRF52840)
   target_sources(app PRIVATE src/usb_recovery.c)
 endif()
 
@@ -84,6 +84,10 @@ zephyr_compile_definitions(LUAI_MAXCCALLS=32)
 # Lets update_approval.c intercept boot_set_next()
 zephyr_ld_options(-Wl,--wrap=boot_set_next)
 target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
+
+if(CONFIG_BADGE_SIMULATOR)
+  add_subdirectory(src/sim)
+endif()
 
 if(CONFIG_BOARD_COOL_S_NRF52840_LOADER)
   add_custom_target(check_swap_magic ALL

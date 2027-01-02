@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config BOARD_NRF54LM20BSIM_NRF54LM20A_CPUAPP_COOL_S
+	bool
+	select BOARD_NRF54LM20BSIM_NRF54LM20A_CPUAPP
+
+if SOC_SERIES_BSIM_NRFXX
+
+source "boards/native/common/sdl/Kconfig"
+
+endif

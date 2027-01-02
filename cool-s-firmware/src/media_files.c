@@ -11,7 +11,9 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/reboot.h>
+#ifndef CONFIG_BADGE_SIMULATOR
 #include <hal/nrf_power.h>
+#endif
 
 #include "lodepng.h"
 
@@ -300,37 +302,11 @@ int pixels_to_png_file(const struct led_rgb *pixels, size_t n, const char *path,
 	return rc;
 }
 
-/* GPREGRET is used for reboot types */
-#define FORMAT_REGISTER 1
-#define FORMAT_MAGIC 0xF5
-
-static void format_reboot(struct k_work *work)
-{
-	ARG_UNUSED(work);
-	sys_reboot(SYS_REBOOT_WARM);
-}
-
-static K_WORK_DELAYABLE_DEFINE(format_work, format_reboot);
-
-void storage_format_request(void)
-{
-	LOG_WRN("Erasing the storage after a restart");
-	nrf_power_gpregret_set(NRF_POWER, FORMAT_REGISTER, FORMAT_MAGIC);
-	/* lets the SMP response go out first */
-	k_work_schedule(&format_work, K_MSEC(500));
-}
-
-void storage_format_if_requested(uint8_t partition_id)
+static void erase_storage(uint8_t partition_id)
 {
 	const struct flash_area *fa;
-
-	if (nrf_power_gpregret_get(NRF_POWER, FORMAT_REGISTER) != FORMAT_MAGIC) {
-		return;
-	}
-	/* clear first, so a failing erase cannot loop */
-	nrf_power_gpregret_set(NRF_POWER, FORMAT_REGISTER, 0);
-
 	int rc = flash_area_open(partition_id, &fa);
+
 	if (rc == 0) {
 		rc = flash_area_erase(fa, 0, fa->fa_size);
 		flash_area_close(fa);
@@ -340,4 +316,41 @@ void storage_format_if_requested(uint8_t partition_id)
 	} else {
 		LOG_WRN("Storage erased");
 	}
+}
+
+/* GPREGRET is used for reboot types */
+#define FORMAT_REGISTER 1
+#define FORMAT_MAGIC 0xF5
+
+static void format_reboot(struct k_work *work)
+{
+	ARG_UNUSED(work);
+#ifdef CONFIG_BADGE_SIMULATOR
+	erase_storage(FIXED_PARTITION_ID(storage_partition));
+#endif
+	sys_reboot(SYS_REBOOT_WARM);
+}
+
+static K_WORK_DELAYABLE_DEFINE(format_work, format_reboot);
+
+void storage_format_request(void)
+{
+	LOG_WRN("Erasing the storage after a restart");
+#ifndef CONFIG_BADGE_SIMULATOR
+	nrf_power_gpregret_set(NRF_POWER, FORMAT_REGISTER, FORMAT_MAGIC);
+#endif
+	/* lets the SMP response go out first */
+	k_work_schedule(&format_work, K_MSEC(500));
+}
+
+void storage_format_if_requested(uint8_t partition_id)
+{
+#ifndef CONFIG_BADGE_SIMULATOR
+	if (nrf_power_gpregret_get(NRF_POWER, FORMAT_REGISTER) != FORMAT_MAGIC) {
+		return;
+	}
+	/* clear first, so a failing erase cannot loop */
+	nrf_power_gpregret_set(NRF_POWER, FORMAT_REGISTER, 0);
+	erase_storage(partition_id);
+#endif
 }

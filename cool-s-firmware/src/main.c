@@ -22,7 +22,11 @@
 #include <zephyr/input/input.h>
 #include <zephyr/sys/poweroff.h>
 #include <zephyr/drivers/timer/system_timer.h>
+#ifdef CONFIG_BADGE_SIMULATOR
+#include <posix_board_if.h>
+#else
 #include <helpers/nrfx_reset_reason.h>
+#endif
 
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/hci.h>
@@ -58,6 +62,7 @@
 #include "accel.h"
 #include "chaos_comm.h"
 #include "usb_recovery.h"
+#include "sim/sim.h"
 
 #ifdef CONFIG_MCUMGR_GRP_STAT
 #include <zephyr/mgmt/mcumgr/grp/stat_mgmt/stat_mgmt.h>
@@ -327,7 +332,7 @@ int shutdown_timeout = 0;
 #define WAKEUP_BUTTON(label)                                                                       \
 	IF_ENABLED(DT_NODE_HAS_PROP(DT_GPIO_CTLR(DT_NODELABEL(label), gpios), gpiote_instance),    \
 		   (GPIO_DT_SPEC_GET(DT_NODELABEL(label), gpios),))
-static const struct gpio_dt_spec wakeup_buttons[] = {
+static const struct gpio_dt_spec wakeup_buttons[] __maybe_unused = {
 #if !RECOVERY_IS_FACE_BUTTON
 	WAKEUP_BUTTON(button0)
 #endif
@@ -1575,6 +1580,12 @@ int save_gif_to_file(const char *filename, const uint8_t* gif_data, size_t gif_s
 	return rc;
 }
 
+#ifdef CONFIG_BADGE_SIMULATOR
+static void system_off(void)
+{
+	posix_exit(0);
+}
+#else
 // until a front button is pressed, see usb_wakeup() for USB
 static void system_off(void)
 {
@@ -1659,6 +1670,7 @@ static int usb_wakeup(void)
 
 // before USB is enabled, so a computer does not see the badge come and go
 SYS_INIT(usb_wakeup, APPLICATION, 0);
+#endif
 
 static void power_off_now(void)
 {
@@ -1889,6 +1901,9 @@ int main(void)
 #ifdef CONFIG_BADGE_CHAOS_COMM
 		install_start_script();
 #endif
+		if (IS_ENABLED(CONFIG_BADGE_SIMULATOR)) {
+			sim_watch_script();
+		}
 	}
 
 	if (!device_is_ready(strip)) {
@@ -1898,11 +1913,17 @@ int main(void)
 	}
 	show_start();
 
+	if (IS_ENABLED(CONFIG_BADGE_SIMULATOR)) {
+		sim_create_identity();
+	}
 	err = bt_enable(NULL);
 	if (err) {
 		LOG_INF("Bluetooth init failed (err %d)\n", err);
 		update_trial_failed();
-		return 0;
+		// the simulator also works without an adapter
+		if (!IS_ENABLED(CONFIG_BADGE_SIMULATOR)) {
+			return 0;
+		}
 	}
 	bt_gatt_cb_register(&gatt_callbacks);
 	battery_init();
@@ -1930,7 +1951,7 @@ int main(void)
 	// for update tools, uploads need button presses
 	STATS_SET(smp_svr_stats, upload_approval, 1);
 	// for update tools, 1 nRF52840, 2 nRF54LM20A
-	STATS_SET(smp_svr_stats, board_rev, IS_ENABLED(CONFIG_SOC_NRF54LM20A) ? 2 : 1);
+	STATS_SET(smp_svr_stats, board_rev, IS_ENABLED(CONFIG_SOC_COMPATIBLE_NRF52X) ? 1 : 2);
 #ifdef CONFIG_MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER
 	// for update tools, updates go through the firmware loader
 	STATS_SET(smp_svr_stats, fw_loader, 1);
@@ -1938,8 +1959,10 @@ int main(void)
 
 
 	k_work_init(&adv_work, adv_work_handler);
-	advertising_start();
-	if (IS_ENABLED(CONFIG_BADGE_CHAOS_COMM)) {
+	if (!err) {
+		advertising_start();
+	}
+	if (!err && IS_ENABLED(CONFIG_BADGE_CHAOS_COMM)) {
 		chaos_comm_start();
 	}
 

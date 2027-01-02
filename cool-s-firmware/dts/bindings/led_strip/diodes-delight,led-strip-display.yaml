@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: LED strip drawn on a display
+
+compatible: "diodes-delight,led-strip-display"
+
+include: [base.yaml, led-strip.yaml]
+
+properties:
+  display:
+    type: phandle
+    required: true
+    description: Display to draw on, in ARGB 8888 format
+
+  vin-supply:
+    type: phandle
+    description: Regulator powering the LEDs, they are dark while it is off
+
+  led-positions:
+    type: array
+    required: true
+    description: Centre of each LED in pixels, as pairs of x and y in chain order
+
+  led-radius:
+    type: int
+    required: true
+    description: Size of an LED in pixels, its glow reaches three times as far

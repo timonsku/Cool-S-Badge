@@ -46,7 +46,7 @@ LOG_MODULE_REGISTER(chaos_comm, LOG_LEVEL_INF);
 #define SHARE_TRIES 7
 
 /* dB lost by the antenna compared to rev2's */
-#define ANTENNA_LOSS (IS_ENABLED(CONFIG_SOC_NRF54LM20A) ? 0 : 8)
+#define ANTENNA_LOSS (IS_ENABLED(CONFIG_SOC_NRF52840) ? 8 : 0)
 /* corrected signal strengths of proximity 0 and 100 */
 #define FAR_DBM (-90)
 #define NEAR_DBM (-50)

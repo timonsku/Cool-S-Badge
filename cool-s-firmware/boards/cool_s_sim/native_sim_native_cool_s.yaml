@@ -1,0 +1,14 @@
+identifier: native_sim/native/cool_s
+name: Cool S Badge simulator, with a Bluetooth adapter
+type: native
+simulation: native
+arch: posix
+ram: 65536
+flash: 65536
+toolchain:
+  - host
+supported:
+  - display
+  - gpio
+  - regulator
+vendor: Diodes Delight

@@ -63,7 +63,7 @@ def frame(t):                  # called 50 times a second, t is in seconds
         led[i] = hsv(i / led.count - t * 0.2)
 ```
 
-The script reference is in [docs/PYTHON.md](docs/PYTHON.md).
+The script reference is in [docs/PYTHON.md](docs/PYTHON.md). To write scripts without a badge, or for several badges with only one, use the [simulator](docs/SIMULATOR.md).
 
 Nearby badges
 ----------------

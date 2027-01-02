@@ -17,6 +17,7 @@
 #include <luaz_utils.h>
 
 #include "accel.h"
+#include "sim/sim.h"
 
 LOG_MODULE_REGISTER(lua_anim, LOG_LEVEL_INF);
 
@@ -44,6 +45,9 @@ static void check_stop(lua_State *L)
 static void stop_hook(lua_State *L, lua_Debug *ar)
 {
 	ARG_UNUSED(ar);
+	if (IS_ENABLED(CONFIG_BADGE_SIMULATOR)) {
+		sim_script_ran(HOOK_INTERVAL);
+	}
 	check_stop(L);
 }
 

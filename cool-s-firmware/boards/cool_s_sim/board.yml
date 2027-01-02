@@ -1,0 +1,16 @@
+# The simulator, variants of Zephyr's native_sim and BabbleSim boards
+boards:
+  # with a Bluetooth adapter of the computer
+  - extend: native_sim
+    variants:
+      - name: cool_s
+        qualifier: native
+  # rev1 and rev2, with simulated Bluetooth
+  - extend: nrf52_bsim
+    variants:
+      - name: cool_s
+        qualifier: native
+  - extend: nrf54lm20bsim
+    variants:
+      - name: cool_s
+        qualifier: nrf54lm20a/cpuapp

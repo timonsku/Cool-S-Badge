@@ -1,0 +1,90 @@
+/*
+ * Cool S badge simulator, the LEDs are in a window and keys 1 to 4 are the buttons
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/led/led.h>
+
+/ {
+	model = "Cool S Badge simulator";
+
+	aliases {
+		led-strip = &led_strip;
+		mcuboot-button0 = &button0;
+	};
+
+	sim_gpio: sim-gpio {
+		compatible = "zephyr,gpio-emul";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <5>;
+		rising-edge;
+		falling-edge;
+		high-level;
+		low-level;
+
+		keyboard {
+			compatible = "zephyr,gpio-emul-sdl";
+			/* USB HID usages of the keys 1 to 4, for pins 0 to 3 */
+			scancodes = <30 31 32 33>;
+		};
+	};
+
+	/* Face buttons, labelled as seen with the badge worn, LEDs facing out */
+	buttons {
+		compatible = "gpio-keys";
+
+		button0: button0 {
+			gpios = <&sim_gpio 0 GPIO_ACTIVE_HIGH>;
+			label = "Top Left";
+			zephyr,code = <INPUT_KEY_1>;
+		};
+		button1: button1 {
+			gpios = <&sim_gpio 1 GPIO_ACTIVE_HIGH>;
+			label = "Top Right";
+			zephyr,code = <INPUT_KEY_0>;
+		};
+		button2: button2 {
+			gpios = <&sim_gpio 2 GPIO_ACTIVE_HIGH>;
+			label = "Bottom Left";
+			zephyr,code = <INPUT_KEY_3>;
+		};
+		button3: button3 {
+			gpios = <&sim_gpio 3 GPIO_ACTIVE_HIGH>;
+			label = "Bottom Right";
+			zephyr,code = <INPUT_KEY_2>;
+		};
+	};
+
+	/* LED power */
+	led_pwr: regulator-led-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "LED Power Enable";
+		enable-gpios = <&sim_gpio 4 GPIO_ACTIVE_HIGH>;
+	};
+
+	sdl_dc: sdl_dc {
+		compatible = "zephyr,sdl-dc";
+		title = "Cool S";
+		width = <219>;
+		height = <697>;
+	};
+
+	/* Positions from web/js/badge-layout.js, 6 pixels per mm */
+	led_strip: led-strip {
+		compatible = "diodes-delight,led-strip-display";
+		display = <&sdl_dc>;
+		vin-supply = <&led_pwr>;
+		chain-length = <30>;
+		color-mapping = <LED_COLOR_ID_RED LED_COLOR_ID_GREEN LED_COLOR_ID_BLUE>;
+		led-radius = <9>;
+		led-positions = <171 303 171 264 171 225 171 189 171 153
+				 159 114 138 78 105 42 74 78 54 114
+				 42 150 42 189 42 225 42 264 57 306
+				 93 342 129 378 175 416 177 462 177 498
+				 177 540 176 580 145 621 109 655 77 621
+				 48 581 45 540 45 498 45 456 45 420>;
+	};
+};

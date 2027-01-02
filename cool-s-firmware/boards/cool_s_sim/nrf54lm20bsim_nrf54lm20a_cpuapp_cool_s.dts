@@ -1,0 +1,43 @@
+/*
+ * Simulated rev2
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <../boards/native/nrf_bsim/nrf54lm20bsim_nrf54lm20a_cpuapp.dts>
+#include "cool_s_sim.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &slot0_partition;
+	};
+};
+
+/delete-node/ &storage_partition;
+
+&cpuapp_rram {
+	partitions {
+		/* Bluetooth address */
+		identity_partition: partition@0 {
+			label = "identity";
+			reg = <0x0 DT_SIZE_K(4)>;
+		};
+
+		/* File system (littlefs) */
+		storage_partition: partition@1000 {
+			label = "storage";
+			reg = <0x1000 DT_SIZE_K(512)>;
+		};
+
+		/* Updates do not reach it, it has no connection to the computer */
+		slot0_partition: partition@81000 {
+			label = "image-0";
+			reg = <0x81000 DT_SIZE_K(32)>;
+		};
+
+		slot1_partition: partition@89000 {
+			label = "image-1";
+			reg = <0x89000 DT_SIZE_K(32)>;
+		};
+	};
+};

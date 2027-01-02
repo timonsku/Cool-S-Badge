@@ -53,7 +53,15 @@ uint32_t py_random_seed(void);
 #define MICROPY_KBD_EXCEPTION			(1)
 bool script_stopping(void);
 void mp_sched_keyboard_interrupt(void);
+#ifdef CONFIG_BADGE_SIMULATOR
+void sim_script_ran(unsigned int us);
+/* gcc does not know that nlr_push() returns twice */
+#define MICROPY_NLR_SETJMP			(1)
+#else
+#define sim_script_ran(us)
+#endif
 #define MICROPY_VM_HOOK_LOOP                                                                       \
+	sim_script_ran(4);                                                                         \
 	if (script_stopping()) {                                                                   \
 		mp_sched_keyboard_interrupt();                                                     \
 	}

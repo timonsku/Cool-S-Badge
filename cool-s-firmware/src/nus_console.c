@@ -23,7 +23,12 @@
 /* MTU 247 minus the header */
 #define CHUNK_MAX 244
 
+#ifdef CONFIG_UART_CONSOLE
 static const struct device *const usb_console = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+#else
+/* the simulator's terminal */
+static printk_hook_fn_t terminal_out;
+#endif
 
 RING_BUF_DECLARE(output, BUFFER_SIZE);
 static struct k_spinlock lock;
@@ -77,12 +82,16 @@ static int console_out(int c)
 {
 	uint8_t byte = c;
 
+#ifdef CONFIG_UART_CONSOLE
 	if (device_is_ready(usb_console)) {
 		if (c == '\n') {
 			uart_poll_out(usb_console, '\r');
 		}
 		uart_poll_out(usb_console, byte);
 	}
+#else
+	terminal_out(c);
+#endif
 
 	k_spinlock_key_t key = k_spin_lock(&lock);
 	if (ring_buf_space_get(&output) == 0) {
@@ -119,7 +128,11 @@ static int nus_console_init(void)
 	bt_nus_cb_register(&nus_callbacks, NULL);
 
 	/* replaces the UART console's hooks */
+#ifdef CONFIG_UART_CONSOLE
 	__stdout_hook_install(console_out);
+#else
+	terminal_out = __printk_get_hook();
+#endif
 	__printk_hook_install(console_out);
 	return 0;
 }
